@@ -1,16 +1,52 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import { AlertTriangle, X, ShieldAlert, MapPin, Zap, Gauge } from 'lucide-react';
+import { AlertTriangle, X, ShieldAlert, MapPin, Zap, Gauge, ExternalLink } from 'lucide-react';
 import { siren } from '../utils/sound';
 import { API_BASE_URL } from '../config';
 import { formatPeruTime } from '../utils/peruTime';
+import { getCachedAddressSync, resolveStreetAddress } from '../utils/reverseGeocode';
 
 export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTrackOnMap }) {
   const [estado, setEstado] = useState('atendida');
   const [observaciones, setObservaciones] = useState('');
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
+
+  const latNum = alertData?.latitud !== undefined && alertData?.latitud !== null ? Number(alertData.latitud) : null;
+  const lngNum = alertData?.longitud !== undefined && alertData?.longitud !== null ? Number(alertData.longitud) : null;
+  const hasValidCoords = latNum !== null && lngNum !== null && !isNaN(latNum) && !isNaN(lngNum) && (Math.abs(latNum) > 0.001 || Math.abs(lngNum) > 0.001);
+
+  const [locationAddress, setLocationAddress] = useState(() =>
+    hasValidCoords ? getCachedAddressSync(latNum, lngNum) || '' : ''
+  );
+  const [loadingAddress, setLoadingAddress] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    if (!hasValidCoords) {
+      setLocationAddress('');
+      setLoadingAddress(false);
+      return;
+    }
+    const cached = getCachedAddressSync(latNum, lngNum);
+    if (cached) {
+      setLocationAddress(cached);
+      setLoadingAddress(false);
+      return;
+    }
+    setLoadingAddress(true);
+    resolveStreetAddress(latNum, lngNum)
+      .then((addr) => {
+        if (active && addr) setLocationAddress(addr);
+      })
+      .finally(() => {
+        if (active) setLoadingAddress(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [hasValidCoords, latNum, lngNum]);
 
   const isSpeed = alertData?.tipo === 'exceso_velocidad';
   const isSabotage = alertData?.tipo === 'sabotaje';
@@ -187,6 +223,46 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
               </div>
             </div>
           )}
+
+          {/* Ubicación / Calle de Referencia del Evento */}
+          <div className="bg-indigo-50/70 px-2.5 py-2 rounded-xl border border-indigo-100 flex items-start justify-between gap-2 text-xs">
+            <div className="flex items-start gap-2 min-w-0">
+              <MapPin size={14} className="text-indigo-600 mt-0.5 flex-shrink-0" />
+              <div className="min-w-0">
+                <p className="text-[10px] font-bold uppercase text-indigo-700 leading-tight">
+                  Ubicación / Referencia
+                </p>
+                {hasValidCoords ? (
+                  <>
+                    <p className="text-xs font-bold text-slate-800 leading-snug mt-0.5 break-words">
+                      {loadingAddress && !locationAddress
+                        ? 'Buscando calle o referencia...'
+                        : locationAddress || `${latNum.toFixed(5)}, ${lngNum.toFixed(5)}`}
+                    </p>
+                    <p className="font-mono text-[10px] text-slate-500 tabular-nums mt-0.5">
+                      {latNum.toFixed(5)}, {lngNum.toFixed(5)}
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-[11px] font-medium text-slate-600 mt-0.5">
+                    Sin señal satelital en el evento (vehículo bajo techo)
+                  </p>
+                )}
+              </div>
+            </div>
+            {hasValidCoords && (
+              <a
+                href={`https://www.google.com/maps?q=${latNum},${lngNum}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-2 py-1 rounded-lg bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-100 text-[10px] font-bold inline-flex items-center gap-1 flex-shrink-0 mt-0.5"
+                title="Abrir ubicación exacta en Google Maps"
+              >
+                <span>Maps</span>
+                <ExternalLink size={10} />
+              </a>
+            )}
+          </div>
 
           {/* Conductor en línea compacta */}
           <div className="bg-slate-50 px-2.5 py-1.5 rounded-xl border border-slate-100 flex items-center justify-between text-xs">

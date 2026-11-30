@@ -56,7 +56,17 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
         limite_velocidad = (vehiculo.empresa.limite_velocidad if vehiculo.empresa else None) or 90
         has_panic_button_enabled = device.tiene_boton_panico is not False
         is_5pin_920_model = (device.modelo or "").strip().upper() in {"FMC920", "FMB920"}
-        batch_had_normal_power = bool((LATEST_LIVE_TELEMETRY.get((vehiculo_id, dispositivo_id)) or {}).get("had_normal_power"))
+        prev_live_snapshot = LATEST_LIVE_TELEMETRY.get((vehiculo_id, dispositivo_id)) or {}
+        batch_had_normal_power = bool(prev_live_snapshot.get("had_normal_power"))
+        last_valid_lat = prev_live_snapshot.get("latitud")
+        last_valid_lng = prev_live_snapshot.get("longitud")
+        if last_valid_lat is None or last_valid_lng is None or (last_valid_lat == 0 and last_valid_lng == 0):
+            last_db_pos = db.query(models.LecturaGPS.latitud, models.LecturaGPS.longitud).filter(
+                models.LecturaGPS.vehiculo_id == vehiculo_id,
+                (models.LecturaGPS.latitud != 0) | (models.LecturaGPS.longitud != 0)
+            ).order_by(models.LecturaGPS.timestamp.desc()).first()
+            if last_db_pos:
+                last_valid_lat, last_valid_lng = last_db_pos[0], last_db_pos[1]
         for r in records:
             ts = r["timestamp"]
             if ts is not None and ts.tzinfo is not None:
@@ -82,6 +92,11 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
                 and -90 <= r["latitude"] <= 90 and -180 <= r["longitude"] <= 180
                 and (r["latitude"] != 0 or r["longitude"] != 0)
             )
+            if posicion_valida:
+                last_valid_lat = r["latitude"]
+                last_valid_lng = r["longitude"]
+            alert_lat = r["latitude"] if posicion_valida else (last_valid_lat if last_valid_lat is not None else r["latitude"])
+            alert_lng = r["longitude"] if posicion_valida else (last_valid_lng if last_valid_lng is not None else r["longitude"])
             lectura = models.LecturaGPS(
                 vehiculo_id=vehiculo_id,
                 latitud=r['latitude'],
@@ -110,8 +125,8 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
                 if not alerta_existente:
                     alerta = models.AlertaPanico(
                         vehiculo_id=vehiculo_id,
-                        latitud=r['latitude'],
-                        longitud=r['longitude'],
+                        latitud=alert_lat,
+                        longitud=alert_lng,
                         estado='pendiente',
                         tipo='panico',
                         fecha_hora=ts
@@ -120,8 +135,8 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
                     db.flush()
                     panic_alert_id = alerta.id
                 else:
-                    alerta_existente.latitud = r['latitude']
-                    alerta_existente.longitud = r['longitude']
+                    alerta_existente.latitud = alert_lat
+                    alerta_existente.longitud = alert_lng
                     alerta_existente.fecha_hora = ts
                     panic_alert_id = alerta_existente.id
 
@@ -137,8 +152,8 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
                 if not alerta_speed_existente:
                     alerta_speed = models.AlertaPanico(
                         vehiculo_id=vehiculo_id,
-                        latitud=r['latitude'],
-                        longitud=r['longitude'],
+                        latitud=alert_lat,
+                        longitud=alert_lng,
                         estado='pendiente',
                         tipo='exceso_velocidad',
                         velocidad=curr_speed,
@@ -152,8 +167,8 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
                         "limite": limite_velocidad
                     }
                 else:
-                    alerta_speed_existente.latitud = r['latitude']
-                    alerta_speed_existente.longitud = r['longitude']
+                    alerta_speed_existente.latitud = alert_lat
+                    alerta_speed_existente.longitud = alert_lng
                     alerta_speed_existente.velocidad = curr_speed
                     alerta_speed_existente.fecha_hora = ts
                     speed_alert_info = {
@@ -210,8 +225,8 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
                         prev_live["had_normal_power"] = False
                     alerta_sab = models.AlertaPanico(
                         vehiculo_id=vehiculo_id,
-                        latitud=r['latitude'],
-                        longitud=r['longitude'],
+                        latitud=alert_lat,
+                        longitud=alert_lng,
                         estado='pendiente',
                         tipo='sabotaje',
                         velocidad=curr_speed,
@@ -230,8 +245,8 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
                 else:
                     # Ongoing power cut: if alert is still pending (unattended), update timestamp and re-notify
                     if ultima_alerta_sab and ultima_alerta_sab.estado == 'pendiente':
-                        ultima_alerta_sab.latitud = r['latitude']
-                        ultima_alerta_sab.longitud = r['longitude']
+                        ultima_alerta_sab.latitud = alert_lat
+                        ultima_alerta_sab.longitud = alert_lng
                         ultima_alerta_sab.velocidad = curr_speed
                         ultima_alerta_sab.fecha_hora = ts
                         sabotage_alert_info = {

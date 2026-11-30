@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import {
   AlertTriangle,
@@ -12,20 +13,32 @@ import {
   Gauge,
   ChevronDown,
   ChevronUp,
-  MapPin
+  MapPin,
+  ExternalLink,
+  Map as MapIcon
 } from 'lucide-react';
 import { formatPeruDateTime } from '../utils/peruTime';
 import AlertaPanicoModal from './AlertaPanicoModal';
 import { API_BASE_URL as API } from '../config';
 import { emitLiveSync, useLiveSync } from '../utils/liveSync';
+import { getCachedAddressSync, resolveStreetAddress } from '../utils/reverseGeocode';
+
+function hasValidAlertCoords(a) {
+  if (!a || a.latitud == null || a.longitud == null) return false;
+  const lat = Number(a.latitud);
+  const lng = Number(a.longitud);
+  return !isNaN(lat) && !isNaN(lng) && (Math.abs(lat) > 0.001 || Math.abs(lng) > 0.001);
+}
 
 export default function AlertsPage() {
+  const navigate = useNavigate();
   const [alertas, setAlertas] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedAlert, setSelectedAlert] = useState(null);
   const [filterTipo, setFilterTipo] = useState('todos');
   const [soloPendientes, setSoloPendientes] = useState(false);
   const [expandedId, setExpandedId] = useState(null);
+  const [alertAddresses, setAlertAddresses] = useState({});
 
   const token = localStorage.getItem('token');
   const headers = { Authorization: `Bearer ${token}` };
@@ -77,6 +90,48 @@ export default function AlertsPage() {
       return true;
     });
   }, [alertas, filterTipo, soloPendientes]);
+
+  // Resolver direcciones/calles de referencia para las alertas visibles (usando caché para 0ms de carga repetida)
+  useEffect(() => {
+    let active = true;
+    const targets = filteredAlertas.slice(0, 15).filter(hasValidAlertCoords);
+    if (expandedId) {
+      const expItem = filteredAlertas.find((x) => x.id === expandedId);
+      if (expItem && hasValidAlertCoords(expItem) && !targets.some((t) => t.id === expItem.id)) {
+        targets.push(expItem);
+      }
+    }
+
+    const immediate = {};
+    const pendingFetch = [];
+    targets.forEach((a) => {
+      if (alertAddresses[a.id]) return;
+      const cached = getCachedAddressSync(a.latitud, a.longitud);
+      if (cached) {
+        immediate[a.id] = cached;
+      } else {
+        pendingFetch.push(a);
+      }
+    });
+
+    if (Object.keys(immediate).length > 0) {
+      setAlertAddresses((prev) => ({ ...prev, ...immediate }));
+    }
+
+    pendingFetch.forEach((a, idx) => {
+      setTimeout(() => {
+        resolveStreetAddress(a.latitud, a.longitud).then((addr) => {
+          if (active && addr) {
+            setAlertAddresses((prev) => (prev[a.id] === addr ? prev : { ...prev, [a.id]: addr }));
+          }
+        });
+      }, idx * 140);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [filteredAlertas, expandedId]);
 
   const getTipoMeta = (alerta) => {
     if (alerta.tipo === 'sabotaje') {
@@ -287,7 +342,9 @@ export default function AlertsPage() {
                       <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-slate-500">
                         <span className="tabular-nums flex-shrink-0">{formatPeruDateTime(a.fecha_hora, true)}</span>
                         <span className="text-slate-300">·</span>
-                        <span className="truncate">{a.conductor_nombre || 'Titular / Unidad'}</span>
+                        <span className="truncate">
+                          {alertAddresses[a.id] || a.conductor_nombre || 'Titular / Unidad'}
+                        </span>
                       </div>
                     </div>
 
@@ -311,11 +368,50 @@ export default function AlertsPage() {
 
                   {/* Detalle Desplegable al Tocar la Fila */}
                   {isExpanded && (
-                    <div className="px-3 pb-3 pt-1 ml-11 space-y-1.5 text-[11px] text-slate-600 border-t border-slate-100/80">
-                      {a.latitud != null && a.longitud != null && (
-                        <div className="flex items-center gap-1.5 font-mono text-[10px] text-slate-500 tabular-nums">
-                          <MapPin size={12} className="text-slate-400 flex-shrink-0" />
-                          <span>GPS: {Number(a.latitud).toFixed(5)}, {Number(a.longitud).toFixed(5)}</span>
+                    <div className="px-3 pb-3 pt-1.5 ml-11 space-y-2 text-[11px] text-slate-600 border-t border-slate-100/80">
+                      {hasValidAlertCoords(a) ? (
+                        <div className="space-y-1">
+                          <div className="flex items-start gap-1.5 text-slate-800 font-semibold">
+                            <MapPin size={12} className="text-indigo-600 mt-0.5 flex-shrink-0" />
+                            <span className="leading-snug">
+                              {alertAddresses[a.id] || 'Obteniendo calle de referencia...'}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 pl-4">
+                            <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+                              {Number(a.latitud).toFixed(5)}, {Number(a.longitud).toFixed(5)}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              {a.vehiculo_id && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    navigate(`/monitoreo?vehiculo=${a.vehiculo_id}`);
+                                  }}
+                                  className="px-2 py-0.5 rounded-md bg-slate-800 text-white text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <MapIcon size={10} />
+                                  <span>Ver Mapa</span>
+                                </button>
+                              )}
+                              <a
+                                href={`https://www.google.com/maps?q=${a.latitud},${a.longitud}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold inline-flex items-center gap-1"
+                              >
+                                <span>Maps</span>
+                                <ExternalLink size={10} />
+                              </a>
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
+                          <MapPin size={12} className="flex-shrink-0" />
+                          <span>Sin señal satelital registrada en el momento del evento</span>
                         </div>
                       )}
 
@@ -385,9 +481,26 @@ export default function AlertsPage() {
                         <td className="px-5 py-3.5 align-top">
                           <div className="font-mono font-bold text-slate-800">{a.placa || 'Desconocido'}</div>
                           <div className="text-slate-500 text-xs mt-0.5">{a.conductor_nombre || 'Sin conductor'}</div>
-                          {a.latitud != null && a.longitud != null && (
-                            <div className="font-mono text-[10px] text-slate-400 mt-0.5 tabular-nums">
-                              GPS: {Number(a.latitud).toFixed(5)}, {Number(a.longitud).toFixed(5)}
+                          {hasValidAlertCoords(a) && (
+                            <div className="mt-1 space-y-0.5">
+                              {alertAddresses[a.id] && (
+                                <div className="flex items-start gap-1 text-[11px] font-semibold text-indigo-700 max-w-[230px]">
+                                  <MapPin size={11} className="mt-0.5 flex-shrink-0" />
+                                  <span className="line-clamp-2">{alertAddresses[a.id]}</span>
+                                </div>
+                              )}
+                              <div className="flex items-center gap-2 font-mono text-[10px] text-slate-400 tabular-nums">
+                                <span>{Number(a.latitud).toFixed(5)}, {Number(a.longitud).toFixed(5)}</span>
+                                <a
+                                  href={`https://www.google.com/maps?q=${a.latitud},${a.longitud}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-indigo-600 hover:underline font-sans font-semibold inline-flex items-center gap-0.5"
+                                >
+                                  <span>Maps</span>
+                                  <ExternalLink size={9} />
+                                </a>
+                              </div>
                             </div>
                           )}
                         </td>
