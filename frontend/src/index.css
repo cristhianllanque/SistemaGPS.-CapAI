@@ -27,6 +27,12 @@
     padding: 0;
     overscroll-behavior-y: none;
     -webkit-tap-highlight-color: transparent;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button,
+  a {
+    touch-action: manipulation;
   }
 }
 

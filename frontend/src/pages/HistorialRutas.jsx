@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import axios from 'axios';
 import { API_BASE_URL } from '../config';
 import { 
   Search, Play, Pause, RotateCcw, Gauge, AlertTriangle,
-  SlidersHorizontal, ChevronUp, ChevronDown, Truck, Sun, Moon, Layers, Calendar, Check, RefreshCw
+  SlidersHorizontal, ChevronUp, ChevronDown, Truck, Sun, Moon, Layers, Calendar, Check, RefreshCw,
+  Crosshair, Clock, Zap, MapPin
 } from 'lucide-react';
 import { MapContainer, TileLayer, Polyline, Marker, Popup, useMap } from 'react-leaflet';
 import L from 'leaflet';
@@ -51,17 +52,43 @@ const stopIcon = L.divIcon({
   iconAnchor: [7, 7]
 });
 
-// Helper component to center and zoom map when route updates
-function MapController({ bounds, flyToTarget }) {
+// Helper component: encuadra la ruta solo al cargarla y respeta siempre el zoom/movimiento libre del usuario durante la reproducción
+function MapController({ routeKey, bounds, flyToTarget, currentPoint, isPlaying, followVehicle, onUserDrag }) {
   const map = useMap();
+  const lastFittedKeyRef = useRef(null);
+
+  useEffect(() => {
+    const handleDragStart = () => {
+      if (onUserDrag) onUserDrag();
+    };
+    map.on('dragstart', handleDragStart);
+    return () => {
+      map.off('dragstart', handleDragStart);
+    };
+  }, [map, onUserDrag]);
+
+  useEffect(() => {
+    if (routeKey && bounds && bounds.length > 0 && lastFittedKeyRef.current !== routeKey) {
+      lastFittedKeyRef.current = routeKey;
+      map.fitBounds(bounds, { padding: [50, 50], maxZoom: 16 });
+    }
+  }, [routeKey, bounds, map]);
 
   useEffect(() => {
     if (flyToTarget) {
-      map.flyTo(flyToTarget, 16, { duration: 1 });
-    } else if (bounds && bounds.length > 0) {
-      map.fitBounds(bounds, { padding: [50, 50], maxZoom: 16 });
+      map.flyTo(flyToTarget, Math.max(map.getZoom(), 16), { duration: 0.9 });
     }
-  }, [bounds, flyToTarget, map]);
+  }, [flyToTarget, map]);
+
+  useEffect(() => {
+    if (isPlaying && followVehicle && currentPoint) {
+      map.panTo([currentPoint.latitud, currentPoint.longitud], {
+        animate: true,
+        duration: 0.35,
+        noMoveStart: true
+      });
+    }
+  }, [isPlaying, followVehicle, currentPoint, map]);
 
   return null;
 }
@@ -84,11 +111,17 @@ export default function HistorialRutas() {
   const initialAutoFetchDone = useRef(false);
   
   const [historialData, setHistorialData] = useState(null);
+  const [routeKey, setRouteKey] = useState(0);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [followVehicle, setFollowVehicle] = useState(true);
   const [playbackSpeed, setPlaybackSpeed] = useState(2);
   const [flyToTarget, setFlyToTarget] = useState(null);
   const [showStopsList, setShowStopsList] = useState(false);
+
+  const handleUserDrag = useCallback(() => {
+    setFollowVehicle(false);
+  }, []);
   const [mapStyle, setMapStyle] = useState(() => {
     try {
       return localStorage.getItem('copai_map_style') || 'day';
@@ -151,6 +184,8 @@ export default function HistorialRutas() {
         headers: { Authorization: `Bearer ${token}` }
       });
       setHistorialData(res.data);
+      setRouteKey((k) => k + 1);
+      setFollowVehicle(true);
       if (typeof window !== 'undefined' && window.innerWidth < 768) {
         setMobileFiltersOpen(false);
         setMobileVehiclePickerOpen(false);
@@ -212,7 +247,10 @@ export default function HistorialRutas() {
     setIsPlaying(!isPlaying);
   };
 
-  const polylinePositions = historialData?.coordenadas.map(c => [c.latitud, c.longitud]) || [];
+  const polylinePositions = useMemo(
+    () => (historialData?.coordenadas ? historialData.coordenadas.map(c => [c.latitud, c.longitud]) : []),
+    [historialData]
+  );
   const currentPoint = historialData?.coordenadas[currentIndex];
   const startPoint = historialData?.coordenadas?.[0];
   const endPoint = historialData?.coordenadas?.[historialData.coordenadas.length - 1];
@@ -355,7 +393,8 @@ export default function HistorialRutas() {
                   onClick={() => setShowStopsList(!showStopsList)}
                   className="px-2 py-1.5 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-300 text-[10px] font-extrabold flex items-center gap-1 flex-shrink-0 cursor-pointer"
                 >
-                  <span>🛑 {historialData.paradas.length}</span>
+                  <MapPin size={11} />
+                  <span className="tabular-nums">{historialData.paradas.length}</span>
                 </button>
               )}
             </div>
@@ -568,6 +607,25 @@ export default function HistorialRutas() {
               <Layers size={15} />
             </button>
           </div>
+
+          {historialData && historialData.coordenadas.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setFlyToTarget(null);
+                setFollowVehicle((prev) => !prev);
+              }}
+              className={`mt-2 w-10 h-10 rounded-2xl shadow-2xl border flex items-center justify-center transition-all active:scale-95 cursor-pointer ${
+                followVehicle
+                  ? 'bg-indigo-600 text-white border-indigo-400'
+                  : 'bg-slate-900/95 text-slate-300 border-slate-700/80 hover:text-white'
+              }`}
+              title={followVehicle ? 'Siguiendo vehículo (respeta tu zoom)' : 'Cámara libre (toca para volver a seguir)'}
+              aria-label={followVehicle ? 'Siguiendo vehículo' : 'Activar seguimiento del vehículo'}
+            >
+              <Crosshair size={16} />
+            </button>
+          )}
         </div>
 
         {/* Leaflet Map */}
@@ -608,7 +666,15 @@ export default function HistorialRutas() {
               />
             )}
             
-            <MapController bounds={polylinePositions} flyToTarget={flyToTarget} />
+            <MapController
+              routeKey={routeKey}
+              bounds={polylinePositions}
+              flyToTarget={flyToTarget}
+              currentPoint={currentPoint}
+              isPlaying={isPlaying}
+              followVehicle={followVehicle}
+              onUserDrag={handleUserDrag}
+            />
 
             {/* Polyline Route */}
             {polylinePositions.length > 0 && (
@@ -736,8 +802,9 @@ export default function HistorialRutas() {
             {/* Barra superior móvil del reproductor para minimizar/expandir métricas */}
             <div className="flex md:hidden items-center justify-between w-full pb-1 border-b border-slate-100 text-[10px]">
               {currentPoint ? (
-                <div className="flex items-center gap-1.5 font-bold text-indigo-700 truncate">
-                  <span>⏱ {formatPeruTime(currentPoint.timestamp, true)}</span>
+                <div className="flex items-center gap-1.5 font-bold text-indigo-700 truncate tabular-nums">
+                  <Clock size={11} className="text-indigo-500 flex-shrink-0" />
+                  <span>{formatPeruTime(currentPoint.timestamp, true)}</span>
                   <span>•</span>
                   <span>{currentPoint.velocidad} km/h</span>
                   <span>•</span>
@@ -747,8 +814,9 @@ export default function HistorialRutas() {
                   {currentPoint.bateria_ext !== undefined && currentPoint.bateria_ext !== null && (
                     <>
                       <span>•</span>
-                      <span className={currentPoint.bateria_ext < 6 ? 'text-rose-600' : 'text-slate-600'}>
-                        ⚡ {currentPoint.bateria_ext}V
+                      <span className={`inline-flex items-center gap-0.5 ${currentPoint.bateria_ext < 6 ? 'text-rose-600' : 'text-slate-600'}`}>
+                        <Zap size={10} />
+                        {currentPoint.bateria_ext}V
                       </span>
                     </>
                   )}

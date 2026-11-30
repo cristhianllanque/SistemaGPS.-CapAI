@@ -4,7 +4,7 @@ import axios from 'axios';
 import {
   Radio, Truck, Users, AlertTriangle, Link2, ShieldCheck, Building2,
   Map, Route, Car, Power, PowerOff, Gauge, Battery, Clock, UserCheck,
-  Calendar, Zap, MessageCircle
+  Calendar, Zap, MessageCircle, ChevronRight
 } from 'lucide-react';
 import { API_BASE_URL as API } from '../config';
 import { parseServerUTC, formatPeruDate, formatPeruTime } from '../utils/peruTime';
@@ -129,8 +129,24 @@ export default function DashboardHome() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-full min-h-[320px]">
-        <div className="animate-spin w-8 h-8 border-4 border-slate-300 border-t-indigo-600 rounded-full"></div>
+      <div className="p-3.5 md:p-6 max-w-7xl mx-auto space-y-4 animate-pulse">
+        <div className="h-24 rounded-2xl bg-slate-200/80" />
+        <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+          {[1, 2, 3, 4].map((n) => (
+            <div key={n} className="h-20 rounded-xl bg-white border border-slate-200 p-3.5 flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-slate-200" />
+              <div className="flex-1 space-y-2">
+                <div className="h-4 bg-slate-200 rounded w-12" />
+                <div className="h-2.5 bg-slate-100 rounded w-20" />
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+          {[1, 2, 3, 4].map((n) => (
+            <div key={n} className="h-20 rounded-xl bg-white border border-slate-200" />
+          ))}
+        </div>
       </div>
     );
   }
@@ -139,39 +155,40 @@ export default function DashboardHome() {
   // VISTA EXCLUSIVA: CLIENTE PARTICULAR (SOPORTA 1, 2, 3, 5 O MÁS VEHÍCULOS)
   // ============================================================================
   if (isParticular) {
+    const firstName = String(usuario?.nombre || empresa?.nombre || 'Cliente').trim().split(/\s+/)[0];
     return (
-      <div className="p-4 sm:p-6 max-w-4xl mx-auto space-y-4">
-        {/* Tarjeta de Bienvenida del Propietario */}
+      <div className="p-3.5 sm:p-6 max-w-4xl mx-auto space-y-3.5 select-none">
+        {/* Cabecera Compacta Estilo App Automotriz */}
         <div
-          className="rounded-3xl p-5 text-white shadow-xl relative overflow-hidden"
+          className="rounded-2xl px-4 py-3.5 text-white shadow-lg relative overflow-hidden"
           style={{
-            background: `linear-gradient(135deg, #0f172a 0%, ${primaryColor} 160%)`
+            background: `linear-gradient(135deg, #0f172a 0%, ${primaryColor} 165%)`
           }}
         >
           <div className="flex items-center justify-between gap-3">
-            <div>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10px] font-bold uppercase tracking-wider text-emerald-300 mb-2">
-                <ShieldCheck size={12} />
-                <span>Protección Satelital Personal ({misVehiculos.length} {misVehiculos.length === 1 ? 'vehículo' : 'vehículos'})</span>
-              </span>
-              <h1 className="text-xl sm:text-2xl font-black tracking-tight">
-                Hola, {usuario?.nombre || empresa?.nombre}
+            <div className="min-w-0">
+              <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                <span>Protección Activa · {misVehiculos.length} {misVehiculos.length === 1 ? 'unidad' : 'unidades'}</span>
+              </div>
+              <h1 className="text-lg sm:text-2xl font-black tracking-tight truncate mt-0.5">
+                Hola, {firstName}
               </h1>
-              <p className="text-xs text-slate-300 mt-0.5">{usuario?.email}</p>
             </div>
             <button
+              type="button"
               onClick={() => navigate('/vehiculos')}
-              className="px-3.5 py-2 rounded-2xl bg-white/15 hover:bg-white/25 border border-white/20 text-xs font-bold text-white flex items-center gap-1.5 flex-shrink-0 cursor-pointer"
+              className="px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-xs font-bold text-white flex items-center gap-1.5 flex-shrink-0 active:scale-95 transition-all cursor-pointer"
             >
-              <Car size={16} />
-              <span>Ver Lista en Vivo</span>
+              <Car size={15} />
+              <span>Mi Flota</span>
             </button>
           </div>
         </div>
 
         {/* Estado en Tiempo Real de todos los Vehículos del Cliente Particular */}
         {misVehiculos.length > 0 ? (
-          <div className={`grid grid-cols-1 ${misVehiculos.length > 1 ? 'md:grid-cols-2' : ''} gap-4`}>
+          <div className={`grid grid-cols-1 ${misVehiculos.length > 1 ? 'md:grid-cols-2' : ''} gap-3.5`}>
             {misVehiculos.map((vItem) => {
               const u = vItem?.ultima_lectura || null;
               const readingDate = parseServerUTC(u?.timestamp);
@@ -180,76 +197,89 @@ export default function DashboardHome() {
               const isIgnitionOn = Boolean(isOnline && u?.ignicion);
               const liveSpeed = isOnline && u ? (u.velocidad || 0) : 0;
               const isMoving = Boolean(isOnline && liveSpeed > 0);
+              const rawVolt = u?.bateria_ext !== undefined && u?.bateria_ext !== null ? Number(u.bateria_ext) : null;
+              const voltColorClass =
+                rawVolt === null
+                  ? 'text-slate-800'
+                  : rawVolt < 11.5
+                  ? 'text-rose-600'
+                  : rawVolt < 12.2
+                  ? 'text-amber-600'
+                  : 'text-emerald-700';
 
               return (
-                <div key={vItem.id} className="bg-white rounded-3xl shadow-sm border border-slate-200 p-5 space-y-4">
-                  <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                    <div>
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                        Vehículo Vinculado
-                      </span>
-                      <div className="flex items-center gap-2 mt-0.5">
-                        <h2 className="text-xl font-black text-slate-900 font-mono">{vItem.placa}</h2>
+                <div key={vItem.id} className="bg-white rounded-2xl shadow-xs border border-slate-200 p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className={`w-2 h-2 rounded-full flex-shrink-0 ${isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-slate-300'}`} />
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          {isOnline ? 'Señal GPS en línea' : 'Último estado'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                        <h2 className="text-xl font-black text-slate-900 font-mono tracking-tight">{vItem.placa}</h2>
                         <span
-                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                             isMoving
                               ? 'bg-emerald-100 text-emerald-800'
                               : isIgnitionOn
                               ? 'bg-amber-100 text-amber-800'
-                              : 'bg-slate-100 text-slate-700'
+                              : 'bg-slate-100 text-slate-600'
                           }`}
                         >
                           {isMoving ? 'En Movimiento' : isIgnitionOn ? 'Motor Encendido' : 'Estacionado'}
                         </span>
                       </div>
-                      <p className="text-xs text-slate-500 mt-0.5">
+                      <p className="text-xs text-slate-500 truncate mt-0.5">
                         {[vItem.marca, vItem.modelo, vItem.color].filter(Boolean).join(' • ') || 'Unidad con GPS Teltonika Activo'}
                       </p>
                     </div>
                     <button
+                      type="button"
                       onClick={() => navigate(`/monitoreo?vehiculo=${vItem.id}`)}
-                      className="px-4 py-2.5 rounded-xl text-white text-xs font-extrabold shadow-md active:scale-95 transition-all cursor-pointer flex items-center gap-1.5"
+                      className="px-3.5 py-2.5 rounded-xl text-white text-xs font-extrabold shadow-sm active:scale-95 transition-all cursor-pointer flex items-center gap-1.5 flex-shrink-0"
                       style={{ backgroundColor: primaryColor }}
                     >
                       <Map size={15} />
-                      <span>Ver en Mapa</span>
+                      <span>Ver Mapa</span>
                     </button>
                   </div>
 
                   {/* Telemetría Rápida */}
-                  <div className="grid grid-cols-3 gap-2.5 text-center">
-                    <div className="bg-slate-50 rounded-2xl p-3 border border-slate-100">
-                      <Gauge size={16} className="mx-auto text-indigo-600 mb-1" />
-                      <p className="text-[10px] font-bold uppercase text-slate-400">Velocidad</p>
-                      <p className="text-base font-black text-slate-800 mt-0.5">{liveSpeed} km/h</p>
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-100">
+                      <Gauge size={15} className="mx-auto text-indigo-600 mb-1" />
+                      <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Velocidad</p>
+                      <p className="text-sm sm:text-base font-black text-slate-800 mt-0.5 tabular-nums">{liveSpeed} km/h</p>
                     </div>
-                    <div className="bg-slate-50 rounded-2xl p-3 border border-slate-100">
+                    <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-100">
                       {isIgnitionOn ? (
-                        <Power size={16} className="mx-auto text-emerald-600 mb-1" />
+                        <Power size={15} className="mx-auto text-emerald-600 mb-1" />
                       ) : (
-                        <PowerOff size={16} className="mx-auto text-slate-400 mb-1" />
+                        <PowerOff size={15} className="mx-auto text-slate-400 mb-1" />
                       )}
-                      <p className="text-[10px] font-bold uppercase text-slate-400">Motor</p>
-                      <p className={`text-base font-black mt-0.5 ${isIgnitionOn ? 'text-emerald-700' : 'text-slate-600'}`}>
+                      <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Motor</p>
+                      <p className={`text-xs sm:text-sm font-black mt-1 ${isIgnitionOn ? 'text-emerald-700' : 'text-slate-600'}`}>
                         {isIgnitionOn ? 'ENCENDIDO' : 'APAGADO'}
                       </p>
                     </div>
-                    <div className="bg-slate-50 rounded-2xl p-3 border border-slate-100">
-                      <Battery size={16} className="mx-auto text-sky-600 mb-1" />
-                      <p className="text-[10px] font-bold uppercase text-slate-400">Batería Auto</p>
-                      <p className="text-base font-black text-slate-800 mt-0.5">
-                        {u?.bateria_ext !== undefined && u?.bateria_ext !== null ? `${u.bateria_ext} V` : '12.6 V'}
+                    <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-100">
+                      <Battery size={15} className={`mx-auto mb-1 ${rawVolt !== null && rawVolt < 11.5 ? 'text-rose-500' : 'text-sky-600'}`} />
+                      <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Batería</p>
+                      <p className={`text-sm sm:text-base font-black mt-0.5 tabular-nums ${voltColorClass}`}>
+                        {rawVolt !== null ? `${rawVolt} V` : '12.6 V'}
                       </p>
                     </div>
                   </div>
 
                   {readingDate && (
-                    <div className="flex items-center justify-between text-xs text-slate-500 bg-slate-50 px-3.5 py-2 rounded-xl">
+                    <div className="flex items-center justify-between text-[11px] text-slate-500 bg-slate-50 px-3 py-1.5 rounded-xl">
                       <span className="flex items-center gap-1.5">
-                        <Clock size={13} className="text-slate-400" />
-                        <span>Último reporte GPS:</span>
+                        <Clock size={12} className="text-slate-400" />
+                        <span>Último reporte</span>
                       </span>
-                      <span className="font-bold text-slate-700">
+                      <span className="font-bold text-slate-700 tabular-nums">
                         {formatPeruDate(readingDate)} • {formatPeruTime(readingDate, true)}
                       </span>
                     </div>
@@ -259,7 +289,7 @@ export default function DashboardHome() {
             })}
           </div>
         ) : (
-          <div className="bg-white rounded-3xl border border-slate-200 p-6 text-center space-y-2">
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 text-center space-y-2">
             <Car size={32} className="mx-auto text-slate-400" />
             <h3 className="text-sm font-bold text-slate-800">Tus vehículos están en proceso de activación</h3>
             <p className="text-xs text-slate-500">
@@ -268,45 +298,53 @@ export default function DashboardHome() {
           </div>
         )}
 
-        {/* Acciones Directas para Cliente Particular */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        {/* Acciones Directas en 1 sola fila compacta (cabe en 1 pantalla sin scroll) */}
+        <div className="grid grid-cols-3 gap-2.5">
           <button
+            type="button"
             onClick={() => navigate('/monitoreo')}
-            className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex items-center gap-3 text-left active:scale-95 transition-all cursor-pointer"
+            className="bg-white p-3 sm:p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row items-center sm:items-center gap-2 sm:gap-3 text-center sm:text-left active:scale-[0.97] transition-all cursor-pointer"
           >
             <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center flex-shrink-0">
-              <Map size={20} />
+              <Map size={19} />
             </div>
-            <div>
-              <p className="text-sm font-bold text-slate-800">Ubicación en Vivo</p>
-              <p className="text-xs text-slate-400">Seguir mi vehículo en el mapa</p>
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-bold text-slate-800 leading-tight">Mapa Vivo</p>
+              <p className="hidden sm:block text-xs text-slate-400">Seguir mi vehículo</p>
             </div>
           </button>
 
           <button
+            type="button"
             onClick={() => navigate('/historial-rutas')}
-            className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex items-center gap-3 text-left active:scale-95 transition-all cursor-pointer"
+            className="bg-white p-3 sm:p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row items-center gap-2 sm:gap-3 text-center sm:text-left active:scale-[0.97] transition-all cursor-pointer"
           >
             <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center flex-shrink-0">
-              <Route size={20} />
+              <Route size={19} />
             </div>
-            <div>
-              <p className="text-sm font-bold text-slate-800">Mis Recorridos</p>
-              <p className="text-xs text-slate-400">Ver viajes, horarios y paradas</p>
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-bold text-slate-800 leading-tight">Recorridos</p>
+              <p className="hidden sm:block text-xs text-slate-400">Viajes y paradas</p>
             </div>
           </button>
 
           <button
+            type="button"
             onClick={() => navigate('/alertas')}
-            className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex items-center gap-3 text-left active:scale-95 transition-all cursor-pointer"
+            className="relative bg-white p-3 sm:p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row items-center gap-2 sm:gap-3 text-center sm:text-left active:scale-[0.97] transition-all cursor-pointer"
           >
-            <div className="w-10 h-10 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center flex-shrink-0">
-              <AlertTriangle size={20} />
+            <div className="relative w-10 h-10 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center flex-shrink-0">
+              <AlertTriangle size={19} />
+              {stats?.alertas_pendientes > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-black flex items-center justify-center tabular-nums">
+                  {stats.alertas_pendientes}
+                </span>
+              )}
             </div>
-            <div>
-              <p className="text-sm font-bold text-slate-800">Alertas de Seguridad</p>
-              <p className="text-xs text-slate-400">
-                {stats?.alertas_pendientes > 0 ? `${stats.alertas_pendientes} alerta(s) activa(s)` : 'Sin incidentes pendientes'}
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-bold text-slate-800 leading-tight">Alertas</p>
+              <p className="hidden sm:block text-xs text-slate-400">
+                {stats?.alertas_pendientes > 0 ? `${stats.alertas_pendientes} activa(s)` : 'Sin pendientes'}
               </p>
             </div>
           </button>
@@ -320,28 +358,31 @@ export default function DashboardHome() {
   // ============================================================================
   const cards = [
     ...(isSuperAdmin && !selectedEmpresa ? [{
-      title: 'Empresas Clientes',
+      title: 'Empresas',
       value: empresas.length,
       icon: Building2,
       color: '#4F46E5',
       bg: 'bg-indigo-50',
-      sub: `${empresas.filter(e => e.activo !== false).length} empresas activas`
+      sub: `${empresas.filter(e => e.activo !== false).length} activas`,
+      path: '/empresas'
     }] : []),
     ...(!isOperador ? [{
-      title: 'Dispositivos GPS',
+      title: 'Equipos GPS',
       value: stats?.total_dispositivos || 0,
       icon: Radio,
       color: '#3B82F6',
       bg: 'bg-blue-50',
-      sub: `${stats?.dispositivos_disponibles || 0} libres · ${stats?.dispositivos_asignados || 0} en uso`
+      sub: `${stats?.dispositivos_disponibles || 0} libres · ${stats?.dispositivos_asignados || 0} en uso`,
+      path: isSuperAdmin ? '/dispositivos' : '/vehiculos'
     }] : []),
     {
-      title: 'Vehículos en Flota',
+      title: 'Vehículos',
       value: stats?.total_vehiculos || 0,
       icon: Truck,
       color: '#10B981',
       bg: 'bg-emerald-50',
-      sub: `${stats?.vehiculos_activos || 0} activos · ${stats?.vehiculos_sin_dispositivo || 0} sin GPS`
+      sub: `${stats?.vehiculos_activos || 0} activos · ${stats?.vehiculos_sin_dispositivo || 0} sin GPS`,
+      path: '/vehiculos'
     },
     {
       title: 'Conductores',
@@ -349,59 +390,79 @@ export default function DashboardHome() {
       icon: Users,
       color: '#8B5CF6',
       bg: 'bg-violet-50',
-      sub: 'Conductores registrados'
+      sub: 'Registrados',
+      path: '/conductores'
     },
     {
-      title: 'Alertas Pendientes',
+      title: 'Alertas',
       value: stats?.alertas_pendientes || 0,
       icon: AlertTriangle,
-      color: stats?.alertas_pendientes > 0 ? '#EF4444' : '#6B7280',
-      bg: stats?.alertas_pendientes > 0 ? 'bg-red-50' : 'bg-slate-50',
-      sub: stats?.alertas_pendientes > 0 ? '¡Requieren atención!' : 'Sin emergencias activas'
+      color: stats?.alertas_pendientes > 0 ? '#EF4444' : '#64748B',
+      bg: stats?.alertas_pendientes > 0 ? 'bg-red-50' : 'bg-slate-100',
+      sub: stats?.alertas_pendientes > 0 ? 'Requieren atención' : 'Sin pendientes',
+      path: '/alertas',
+      urgent: (stats?.alertas_pendientes || 0) > 0
     },
   ];
 
   const quickActions = isOperador
     ? [
-        { step: '1', title: 'Mapa de Monitoreo en Vivo', desc: 'Supervise en tiempo real todas las unidades en ruta y atienda emergencias SOS.', icon: Map, path: '/monitoreo' },
-        { step: '2', title: 'Historial de Recorridos', desc: 'Reproduzca las rutas, velocidades y paradas de cualquier unidad por fecha.', icon: Route, path: '/historial-rutas' },
-        { step: '3', title: 'Bandeja de Alertas', desc: 'Gestione alertas de botón de pánico, corte de batería y excesos de velocidad.', icon: AlertTriangle, path: '/alertas' },
-        { step: '4', title: 'Padrón de Unidades', desc: 'Consulte las placas, conductores asignados y estado de cada vehículo.', icon: Truck, path: '/vehiculos' },
+        { title: 'Mapa en Vivo', desc: 'Unidades en ruta y SOS', icon: Map, color: '#10B981', path: '/monitoreo' },
+        { title: 'Recorridos', desc: 'Rutas, velocidad y paradas', icon: Route, color: '#0284C7', path: '/historial-rutas' },
+        { title: 'Alertas', desc: 'Pánico, sabotaje y velocidad', icon: AlertTriangle, color: '#EF4444', path: '/alertas' },
+        { title: 'Mi Flota', desc: 'Placas y conductores', icon: Truck, color: '#4F46E5', path: '/vehiculos' },
       ]
     : [
-        ...(isSuperAdmin ? [{ step: '1', title: 'Empresas Clientes', desc: 'Registre y personalice el branding y usuarios de cada empresa de transporte.', icon: Building2, path: '/empresas' }] : []),
-        ...(isSuperAdmin ? [{ step: '2', title: 'Dispositivos GPS', desc: 'Gestione el inventario de equipos Teltonika FMC130.', icon: Radio, path: '/dispositivos' }] : []),
-        { step: isSuperAdmin ? '3' : '1', title: 'Flota de Vehículos', desc: 'Consulte las unidades registradas y su información técnica.', icon: Truck, path: '/vehiculos' },
-        { step: isSuperAdmin ? '4' : '2', title: 'Monitoreo GPS en Vivo', desc: 'Rastree en tiempo real la ubicación y telemetría de las unidades.', icon: Link2, path: '/monitoreo' },
+        ...(isSuperAdmin ? [{ title: 'Empresas', desc: 'Branding y cuentas', icon: Building2, color: '#4F46E5', path: '/empresas' }] : []),
+        ...(isSuperAdmin ? [{ title: 'Equipos GPS', desc: 'Inventario Teltonika', icon: Radio, color: '#2563EB', path: '/dispositivos' }] : []),
+        { title: 'Mi Flota', desc: 'Unidades y telemetría', icon: Truck, color: '#10B981', path: '/vehiculos' },
+        { title: 'Mapa Vivo', desc: 'Rastreo en tiempo real', icon: Map, color: primaryColor, path: '/monitoreo' },
         ...(!isSuperAdmin ? [
-          { step: '3', title: 'Historial de Rutas', desc: 'Revise los recorridos, kilómetros y paradas de su flota.', icon: Route, path: '/historial-rutas' },
-          { step: '4', title: 'Conductores y Accesos', desc: 'Administre los choferes y operadores de su empresa.', icon: UserCheck, path: '/conductores' },
+          { title: 'Recorridos', desc: 'Viajes y paradas', icon: Route, color: '#0284C7', path: '/historial-rutas' },
+          { title: 'Conductores', desc: 'Choferes y operadores', icon: UserCheck, color: '#D97706', path: '/conductores' },
         ] : [])
       ];
 
   return (
-    <div className="p-4 md:p-6 max-w-7xl mx-auto space-y-5 md:space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl md:text-2xl font-bold text-slate-800">
-            {isSuperAdmin
-              ? 'Centro de Control COPAI'
-              : isOperador
-              ? `Central de Despacho • ${empresa?.nombre || 'Flota'}`
-              : 'Panel de Control'}
-          </h1>
-          <p className="text-xs md:text-sm text-slate-500 mt-0.5">
-            {isSuperAdmin
-              ? (selectedEmpresa ? 'Vista filtrada por empresa' : 'Gestión global de flotas y telemetría')
-              : `Resumen operativo en tiempo real de ${empresa?.nombre || 'su empresa'}`}
-          </p>
+    <div className="p-3.5 md:p-6 max-w-7xl mx-auto space-y-3.5 md:space-y-5 select-none">
+      {/* Cabecera Ejecutiva Compacta */}
+      {!isSuperAdmin ? (
+        <div
+          className="rounded-2xl px-4 py-3.5 md:px-5 md:py-4 text-white shadow-md flex items-center justify-between gap-3"
+          style={{ background: `linear-gradient(135deg, #0f172a 0%, ${primaryColor} 170%)` }}
+        >
+          <div className="min-w-0">
+            <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              <span>{isOperador ? 'Central de Despacho' : 'Operación en Vivo'}</span>
+            </div>
+            <h1 className="text-base md:text-xl font-black tracking-tight truncate mt-0.5">
+              {empresa?.nombre || 'Resumen de Flota'}
+            </h1>
+            <p className="text-[11px] text-slate-300 mt-0.5 tabular-nums">
+              {stats?.vehiculos_activos || 0} unidad(es) activa(s) · {stats?.alertas_pendientes || 0} alerta(s) pendiente(s)
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate('/monitoreo')}
+            className="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-xs font-bold text-white flex items-center gap-1.5 flex-shrink-0 active:scale-95 transition-all cursor-pointer"
+          >
+            <Map size={15} />
+            <span>Mapa Vivo</span>
+          </button>
         </div>
-
-        {isSuperAdmin && (
-          <div className="w-full sm:w-auto flex items-center gap-2 bg-white px-3.5 py-2 rounded-xl border border-slate-200 shadow-sm">
-            <Building2 size={18} className="text-indigo-600 flex-shrink-0" />
-            <span className="text-xs font-semibold text-slate-600 flex-shrink-0">Empresa:</span>
+      ) : (
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5">
+          <div>
+            <h1 className="text-lg md:text-2xl font-bold text-slate-800">Centro de Control COPAI</h1>
+            <p className="text-xs md:text-sm text-slate-500">
+              {selectedEmpresa ? 'Vista filtrada por empresa' : 'Gestión global de flotas y telemetría'}
+            </p>
+          </div>
+          <div className="w-full sm:w-auto flex items-center gap-2 bg-white px-3 py-2 rounded-xl border border-slate-200 shadow-xs">
+            <Building2 size={16} className="text-indigo-600 flex-shrink-0" />
+            <span className="text-xs font-semibold text-slate-500 flex-shrink-0">Empresa:</span>
             <select
               value={selectedEmpresa}
               onChange={(e) => setSelectedEmpresa(e.target.value)}
@@ -413,22 +474,34 @@ export default function DashboardHome() {
               ))}
             </select>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
-      {/* KPI Cards: 2 columnas compactas en móvil, 4/5 columnas en escritorio */}
-      <div className={`grid grid-cols-2 md:grid-cols-2 ${isSuperAdmin && !selectedEmpresa ? 'xl:grid-cols-5' : 'xl:grid-cols-4'} gap-3 md:gap-4`}>
+      {/* KPIs Compactos Horizontales y Clicables (2x2 en móvil, 4/5 en escritorio) */}
+      <div className={`grid grid-cols-2 ${isSuperAdmin && !selectedEmpresa ? 'xl:grid-cols-5' : 'xl:grid-cols-4'} gap-2.5 md:gap-3.5`}>
         {cards.map((card, i) => (
-          <div key={i} className="bg-white rounded-xl shadow-sm border border-slate-200 p-3.5 md:p-5 hover:shadow-md transition-shadow">
-            <div className="flex items-start justify-between mb-2 md:mb-3">
-              <div className={`w-9 h-9 md:w-11 md:h-11 rounded-lg ${card.bg} flex items-center justify-center`}>
-                <card.icon size={20} style={{ color: card.color }} />
-              </div>
+          <button
+            key={i}
+            type="button"
+            onClick={() => card.path && navigate(card.path)}
+            className={`bg-white rounded-2xl shadow-xs border p-3 md:p-4 text-left flex items-center gap-2.5 md:gap-3.5 hover:shadow-sm active:scale-[0.98] transition-all cursor-pointer ${
+              card.urgent ? 'border-red-300 bg-red-50/20' : 'border-slate-200 hover:border-slate-300'
+            }`}
+          >
+            <div className={`w-9 h-9 md:w-11 md:h-11 rounded-xl ${card.bg} flex items-center justify-center flex-shrink-0`}>
+              <card.icon size={18} style={{ color: card.color }} />
             </div>
-            <p className="text-2xl md:text-3xl font-bold text-slate-800 leading-none">{card.value}</p>
-            <p className="text-xs md:text-sm font-semibold text-slate-700 mt-1.5 leading-tight">{card.title}</p>
-            <p className="text-[11px] md:text-xs text-slate-400 mt-0.5 leading-snug">{card.sub}</p>
-          </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-baseline justify-between gap-1">
+                <p className={`text-xl md:text-2xl font-black leading-none tabular-nums ${card.urgent ? 'text-red-600' : 'text-slate-900'}`}>
+                  {card.value}
+                </p>
+                <ChevronRight size={13} className="text-slate-300 flex-shrink-0" />
+              </div>
+              <p className="text-xs font-bold text-slate-700 mt-1 truncate">{card.title}</p>
+              <p className="text-[10px] md:text-[11px] text-slate-400 truncate leading-tight mt-0.5">{card.sub}</p>
+            </div>
+          </button>
         ))}
       </div>
 
@@ -765,28 +838,34 @@ export default function DashboardHome() {
         </div>
       )}
 
-      {/* Quick Guide */}
-      <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4 md:p-6">
-        <h2 className="text-base md:text-lg font-semibold text-slate-800 mb-3 md:mb-4 flex items-center gap-2">
-          <ShieldCheck size={20} style={{ color: primaryColor }} />
-          {isSuperAdmin ? 'Accesos Rápidos de Administración' : 'Módulos Operativos'}
-        </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
+      {/* Accesos Rápidos Estilo App Nativa (Cuadrícula 2x2 compacta en móvil, 4 columnas en escritorio) */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between px-0.5">
+          <h2 className="text-xs md:text-sm font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+            <ShieldCheck size={15} style={{ color: primaryColor }} />
+            <span>{isSuperAdmin ? 'Accesos de Administración' : 'Accesos Rápidos'}</span>
+          </h2>
+        </div>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 md:gap-3.5">
           {quickActions.map((s, i) => (
-            <div
+            <button
               key={i}
-              className="relative p-3.5 md:p-4 rounded-xl border border-slate-200 hover:border-indigo-300 hover:shadow-sm transition-all cursor-pointer group active:scale-[0.99]"
+              type="button"
               onClick={() => navigate(s.path)}
+              className="bg-white p-3 md:p-4 rounded-2xl border border-slate-200 shadow-xs hover:border-slate-300 hover:shadow-sm transition-all cursor-pointer group active:scale-[0.97] text-left flex items-center gap-2.5 md:gap-3"
             >
-              <div className="flex items-center gap-2 mb-1.5 md:mb-2">
-                <span className="w-6 h-6 md:w-7 md:h-7 rounded-full text-white text-xs font-bold flex items-center justify-center" style={{ backgroundColor: primaryColor }}>
-                  {s.step}
-                </span>
-                <s.icon size={16} className="text-slate-400 group-hover:text-indigo-600 transition-colors" />
+              <div
+                className="w-9 h-9 md:w-10 md:h-10 rounded-xl flex items-center justify-center flex-shrink-0"
+                style={{ backgroundColor: `${s.color || primaryColor}18`, color: s.color || primaryColor }}
+              >
+                <s.icon size={18} />
               </div>
-              <h3 className="text-sm font-semibold text-slate-700 mb-0.5 md:mb-1">{s.title}</h3>
-              <p className="text-xs text-slate-400 leading-relaxed">{s.desc}</p>
-            </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-xs md:text-sm font-bold text-slate-800 truncate">{s.title}</h3>
+                <p className="text-[10px] md:text-xs text-slate-400 truncate mt-0.5">{s.desc}</p>
+              </div>
+              <ChevronRight size={14} className="text-slate-300 group-hover:text-slate-500 flex-shrink-0 hidden sm:block" />
+            </button>
           ))}
         </div>
       </div>
