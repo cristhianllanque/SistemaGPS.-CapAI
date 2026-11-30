@@ -6,7 +6,7 @@ import { siren } from '../utils/sound';
 import { API_BASE_URL } from '../config';
 import { formatPeruTime } from '../utils/peruTime';
 
-export default function AlertaPanicoModal({ alertData, onClose, onAttended }) {
+export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTrackOnMap }) {
   const [estado, setEstado] = useState('atendida');
   const [observaciones, setObservaciones] = useState('');
   const [loading, setLoading] = useState(false);
@@ -19,8 +19,12 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended }) {
   const batExt = alertData?.bateria_ext !== undefined ? alertData.bateria_ext : 0.0;
 
   const handleGoToMap = () => {
-    siren.stop();
-    onClose();
+    if (onTrackOnMap) {
+      onTrackOnMap(alertData);
+    } else {
+      siren.stop();
+      onClose();
+    }
     if (alertData?.vehiculo_id) {
       navigate(`/monitoreo?vehiculo=${alertData.vehiculo_id}`);
     }

@@ -3,7 +3,8 @@ import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import axios from 'axios';
 import {
   LayoutDashboard, Radio, Truck, Users, Link2, Map, AlertTriangle, Route,
-  LogOut, ChevronLeft, ChevronRight, Activity, Menu, Shield, Building2, Car, Smartphone, User, Bell, BellRing
+  LogOut, ChevronLeft, ChevronRight, Activity, Menu, Shield, Building2, Car, Smartphone, User, Bell, BellRing,
+  Volume2, VolumeX
 } from 'lucide-react';
 import { useWebSocket } from 'react-use-websocket/dist/lib/use-websocket';
 import AlertaPanicoModal from './AlertaPanicoModal';
@@ -107,6 +108,8 @@ export default function Layout() {
   }, [syncUserProfile]);
 
   const [activeAlert, setActiveAlert] = useState(null);
+  const [trackingAlert, setTrackingAlert] = useState(null);
+  const [trackingMuted, setTrackingMuted] = useState(false);
   const dismissedAlertIdsRef = React.useRef(new Set());
   const notifiedAlertKeysRef = React.useRef(new Set());
   const [pushPermission, setPushPermission] = useState(() => getNotificationPermissionState());
@@ -122,13 +125,29 @@ export default function Layout() {
         timeout: 6000
       });
       const pendingList = Array.isArray(data) ? data.filter((a) => !a.estado || a.estado === 'pendiente') : [];
-      if (pendingList.length === 0) return;
+      if (pendingList.length === 0) {
+        setTrackingAlert(null);
+        return;
+      }
 
       // Ordenar siempre de la más reciente a la más antigua
       const sortedPending = [...pendingList].sort((a, b) => {
         const idA = Number(a.id || a.alerta_id || 0);
         const idB = Number(b.id || b.alerta_id || 0);
         return idB - idA;
+      });
+
+      // Mantener sincronizada la barra de seguimiento si había un caso minimizado todavía pendiente
+      setTrackingAlert((currTrack) => {
+        if (!currTrack) return null;
+        const stillOpen = sortedPending.find((a) => Number(a.id || a.alerta_id) === Number(currTrack.id));
+        if (!stillOpen) return null;
+        return {
+          ...currTrack,
+          velocidad: stillOpen.velocidad ?? currTrack.velocidad,
+          bateria_ext: stillOpen.bateria_ext ?? currTrack.bateria_ext,
+          fecha_hora: stillOpen.fecha_hora || currTrack.fecha_hora
+        };
       });
 
       const makeDismissKey = (item) =>
@@ -209,12 +228,22 @@ export default function Layout() {
   useEffect(() => {
     const forceFromUrl = typeof window !== 'undefined' && window.location.search.includes('alerta=1');
     checkPendingAlertsModal(forceFromUrl);
-    // Vigilancia continua cada 3 segundos (mantenida viva en segundo plano por el canal de 18 Hz)
+    // Vigilancia continua cada 3 segundos (mantenida viva en segundo plano por el canal silencioso en Android)
     const pollInterval = setInterval(() => {
       checkPendingAlertsModal(false);
     }, 3000);
     return () => clearInterval(pollInterval);
   }, [checkPendingAlertsModal]);
+
+  // Aviso sonoro intermitente suave mientras una alerta está "En Seguimiento" en el mapa (si no se silenció)
+  useEffect(() => {
+    if (!trackingAlert || activeAlert || trackingMuted) return;
+    if (getNotificationPermissionState() !== 'granted') return;
+    const reminderId = setInterval(() => {
+      siren.playSpeedBeep();
+    }, 12000);
+    return () => clearInterval(reminderId);
+  }, [trackingAlert, activeAlert, trackingMuted]);
 
   // Escuchar eventos Push del Service Worker (tanto al recibir push en el bolsillo como al tocar la notificación)
   useEffect(() => {
@@ -578,18 +607,56 @@ export default function Layout() {
   const handleAlertClosed = () => {
     if (activeAlert?.id) {
       dismissedAlertIdsRef.current.add(`${Number(activeAlert.id)}:${activeAlert.fecha_hora || ''}`);
+      // Minimizar a la barra persistente "En Seguimiento" hasta que se atienda oficialmente
+      setTrackingAlert(activeAlert);
+      setTrackingMuted(true);
     }
     siren.stop();
     setActiveAlert(null);
   };
+
+  const handleTrackAlertOnMap = (alerta) => {
+    if (alerta?.id) {
+      dismissedAlertIdsRef.current.add(`${Number(alerta.id)}:${alerta.fecha_hora || ''}`);
+      setTrackingAlert(alerta);
+      setTrackingMuted(false);
+    }
+    // Al ir al mapa, pasar de sirena continua a un aviso suave inicial (y dejar control de sonido en la barra)
+    siren.stop();
+    if (getNotificationPermissionState() === 'granted') {
+      siren.playSpeedBeep();
+    }
+    setActiveAlert(null);
+  };
+
+  const handleToggleTrackingSound = () => {
+    if (trackingMuted) {
+      setTrackingMuted(false);
+      if (trackingAlert?.tipo === 'exceso_velocidad') {
+        siren.playSpeedBeep();
+      } else {
+        siren.start();
+      }
+    } else {
+      setTrackingMuted(true);
+      siren.stop();
+    }
+  };
+
+  const handleReopenTrackedAlert = () => {
+    if (!trackingAlert) return;
+    setActiveAlert(trackingAlert);
+  };
   
   const handleAlertAttended = () => {
-    const resolved = activeAlert;
+    const resolved = activeAlert || trackingAlert;
     if (resolved?.id) {
       dismissedAlertIdsRef.current.add(`${Number(resolved.id)}:${resolved.fecha_hora || ''}`);
     }
     siren.stop();
     setActiveAlert(null);
+    setTrackingAlert(null);
+    setTrackingMuted(false);
     if (resolved) {
       emitLiveSync({
         type: 'alert_resolved',
@@ -616,7 +683,8 @@ export default function Layout() {
         <AlertaPanicoModal 
           alertData={activeAlert} 
           onClose={handleAlertClosed} 
-          onAttended={handleAlertAttended} 
+          onAttended={handleAlertAttended}
+          onTrackOnMap={handleTrackAlertOnMap}
         />
       )}
 
@@ -791,11 +859,16 @@ export default function Layout() {
           </div>
 
           <div className="flex items-center gap-1.5 flex-shrink-0">
-            {activeAlert && (
-              <span className="flex items-center gap-1 text-[10px] font-extrabold bg-red-600 text-white px-2 py-0.5 rounded-full animate-pulse shadow-xs">
+            {(activeAlert || trackingAlert) && (
+              <button
+                type="button"
+                onClick={() => trackingAlert && setActiveAlert(trackingAlert)}
+                className="flex items-center gap-1 text-[10px] font-extrabold bg-red-600 text-white px-2 py-0.5 rounded-full animate-pulse shadow-xs cursor-pointer"
+                title="Alerta activa en seguimiento — Toca para atender"
+              >
                 <AlertTriangle size={12} />
                 <span>¡SOS!</span>
-              </span>
+              </button>
             )}
             <button
               type="button"
@@ -851,6 +924,57 @@ export default function Layout() {
           </div>
         </header>
 
+        {/* Barra Persistente "En Seguimiento" cuando el usuario pulsó Ver Mapa sin cerrar la alerta */}
+        {trackingAlert && !activeAlert && (
+          <div
+            className={`flex-shrink-0 z-40 px-3 py-2 text-white flex items-center justify-between gap-2 shadow-md select-none ${
+              trackingAlert.tipo === 'sabotaje'
+                ? 'bg-rose-700'
+                : trackingAlert.tipo === 'exceso_velocidad'
+                ? 'bg-amber-600'
+                : 'bg-red-600'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={handleReopenTrackedAlert}
+              className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+            >
+              <span className="w-2 h-2 rounded-full bg-white animate-ping flex-shrink-0" />
+              <div className="min-w-0">
+                <p className="text-[11px] sm:text-xs font-black uppercase tracking-wide truncate leading-tight">
+                  En Seguimiento · {trackingAlert.placa || 'Unidad'} ·{' '}
+                  {trackingAlert.tipo === 'sabotaje'
+                    ? 'Sabotaje'
+                    : trackingAlert.tipo === 'exceso_velocidad'
+                    ? `Velocidad (${trackingAlert.velocidad || 0} km/h)`
+                    : 'Botón de Pánico SOS'}
+                </p>
+                <p className="text-[10px] text-white/85 truncate leading-tight">
+                  Caso abierto pendiente de atención — toca para registrar cierre
+                </p>
+              </div>
+            </button>
+            <div className="flex items-center gap-1.5 flex-shrink-0">
+              <button
+                type="button"
+                onClick={handleToggleTrackingSound}
+                className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white active:scale-95 transition-all cursor-pointer"
+                title={trackingMuted ? 'Reactivar aviso sonoro' : 'Silenciar aviso sonoro'}
+              >
+                {trackingMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+              </button>
+              <button
+                type="button"
+                onClick={handleReopenTrackedAlert}
+                className="px-2.5 py-1 rounded-lg bg-white text-slate-900 font-extrabold text-[11px] sm:text-xs shadow-xs active:scale-95 transition-all cursor-pointer"
+              >
+                Atender
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Contenido Principal acotado estrictamente entre el Header superior y el BottomNav inferior */}
         <main
           className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden relative bg-slate-100 overscroll-contain"
@@ -863,7 +987,7 @@ export default function Layout() {
         <MobileBottomNav 
           usuario={usuario} 
           empresa={empresa} 
-          activeAlertCount={activeAlert ? 1 : 0}
+          activeAlertCount={(activeAlert || trackingAlert) ? 1 : 0}
           isIOS={isIOS}
           isStandalone={isStandalone}
           isNativeApp={isNativeApp}
