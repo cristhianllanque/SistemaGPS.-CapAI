@@ -133,16 +133,20 @@ export default function AlertsPage() {
     };
   }, [filteredAlertas, expandedId]);
 
+  // Sistema cromático claro y consistente:
+  // Rojo = Botón de Pánico SOS · Naranja = Sabotaje de Batería · Amarillo = Exceso de Velocidad
   const getTipoMeta = (alerta) => {
     if (alerta.tipo === 'sabotaje') {
       return {
         shortLabel: 'Sabotaje batería',
         fullLabel: 'Sabotaje / Batería Desconectada',
         Icon: Unplug,
-        iconBg: 'bg-rose-100 text-rose-700',
-        borderAccent: alerta.estado === 'pendiente' ? 'border-l-rose-600' : 'border-l-rose-300',
-        badgeCls: 'bg-rose-50 text-rose-700 border-rose-200',
-        btnCls: 'bg-rose-600 hover:bg-rose-700 shadow-rose-600/20',
+        iconBg: 'bg-orange-100 text-orange-700 border border-orange-200',
+        borderAccent: alerta.estado === 'pendiente' ? 'border-l-orange-600' : 'border-l-orange-400',
+        rowTint: alerta.estado === 'pendiente' ? 'bg-orange-50/75' : 'bg-orange-50/30 hover:bg-orange-50/60',
+        highlightChip: 'bg-orange-100/90 text-orange-900 border-b-2 border-orange-500',
+        badgeCls: 'bg-orange-100 text-orange-800 border-orange-300',
+        btnCls: 'bg-orange-600 hover:bg-orange-700 text-white shadow-orange-600/20',
       };
     }
     if (alerta.tipo === 'exceso_velocidad') {
@@ -151,20 +155,24 @@ export default function AlertsPage() {
         shortLabel: `Velocidad · ${velTxt}`,
         fullLabel: `Exceso Velocidad: ${alerta.velocidad ? `${alerta.velocidad} km/h` : 'Registrado'}`,
         Icon: Gauge,
-        iconBg: 'bg-amber-100 text-amber-700',
-        borderAccent: alerta.estado === 'pendiente' ? 'border-l-amber-500' : 'border-l-amber-300',
-        badgeCls: 'bg-amber-50 text-amber-800 border-amber-200',
-        btnCls: 'bg-amber-600 hover:bg-amber-700 shadow-amber-600/20',
+        iconBg: 'bg-yellow-100 text-yellow-800 border border-yellow-300',
+        borderAccent: alerta.estado === 'pendiente' ? 'border-l-yellow-500' : 'border-l-yellow-400',
+        rowTint: alerta.estado === 'pendiente' ? 'bg-yellow-50/85' : 'bg-yellow-50/35 hover:bg-yellow-50/65',
+        highlightChip: 'bg-yellow-200/85 text-slate-900 border-b-2 border-yellow-500',
+        badgeCls: 'bg-yellow-100 text-yellow-900 border-yellow-400',
+        btnCls: 'bg-yellow-400 hover:bg-yellow-500 text-slate-950 shadow-yellow-500/20',
       };
     }
     return {
       shortLabel: 'Botón de Pánico',
       fullLabel: 'Botón de Pánico SOS',
       Icon: ShieldAlert,
-      iconBg: 'bg-red-100 text-red-700',
-      borderAccent: alerta.estado === 'pendiente' ? 'border-l-red-600' : 'border-l-red-300',
-      badgeCls: 'bg-red-50 text-red-700 border-red-200',
-      btnCls: 'bg-red-600 hover:bg-red-700 shadow-red-600/20',
+      iconBg: 'bg-red-100 text-red-700 border border-red-200',
+      borderAccent: alerta.estado === 'pendiente' ? 'border-l-red-600' : 'border-l-red-400',
+      rowTint: alerta.estado === 'pendiente' ? 'bg-red-50/75' : 'bg-red-50/30 hover:bg-red-50/55',
+      highlightChip: 'bg-red-100/90 text-red-900 border-b-2 border-red-600',
+      badgeCls: 'bg-red-100 text-red-800 border-red-300',
+      btnCls: 'bg-red-600 hover:bg-red-700 text-white shadow-red-600/20',
     };
   };
 
@@ -198,10 +206,10 @@ export default function AlertsPage() {
   };
 
   const filterTabs = [
-    { id: 'todos', label: 'Todas', count: counts.total, Icon: null, activeText: 'text-slate-900' },
-    { id: 'panico', label: 'Pánico', count: counts.panico, Icon: ShieldAlert, activeText: 'text-red-600' },
-    { id: 'sabotaje', label: 'Sabotaje', count: counts.sabotaje, Icon: Unplug, activeText: 'text-rose-700' },
-    { id: 'velocidad', label: 'Velocidad', count: counts.velocidad, Icon: Gauge, activeText: 'text-amber-700' },
+    { id: 'todos', label: 'Todas', count: counts.total, Icon: null, activeCls: 'bg-white text-slate-900 shadow-xs border-b-2 border-slate-700' },
+    { id: 'panico', label: 'Pánico', count: counts.panico, Icon: ShieldAlert, activeCls: 'bg-red-600 text-white shadow-xs' },
+    { id: 'sabotaje', label: 'Sabotaje', count: counts.sabotaje, Icon: Unplug, activeCls: 'bg-orange-500 text-white shadow-xs' },
+    { id: 'velocidad', label: 'Velocidad', count: counts.velocidad, Icon: Gauge, activeCls: 'bg-yellow-400 text-slate-950 shadow-xs' },
   ];
 
   return (
@@ -248,13 +256,13 @@ export default function AlertsPage() {
                   onClick={() => setFilterTipo(tab.id)}
                   className={`flex items-center justify-center gap-1 px-1.5 md:px-3 py-1.5 rounded-lg text-[11px] md:text-xs font-bold transition-all active:scale-[0.97] cursor-pointer ${
                     isActive
-                      ? `bg-white ${tab.activeText} shadow-xs`
+                      ? tab.activeCls
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   {tab.Icon && <tab.Icon size={12} className="hidden sm:inline-block flex-shrink-0" />}
                   <span className="truncate">{tab.label}</span>
-                  <span className={`text-[10px] tabular-nums px-1 rounded-full ${isActive ? 'bg-slate-100 text-slate-700' : 'text-slate-500'}`}>
+                  <span className={`text-[10px] tabular-nums px-1.5 rounded-full ${isActive ? 'bg-black/15' : 'text-slate-500'}`}>
                     {tab.count}
                   </span>
                 </button>
@@ -318,31 +326,28 @@ export default function AlertsPage() {
                 <div
                   key={a.id}
                   onClick={() => setExpandedId(isExpanded ? null : a.id)}
-                  className={`border-l-4 ${meta.borderAccent} transition-colors cursor-pointer ${
-                    isPending ? 'bg-red-50/25' : 'bg-white hover:bg-slate-50/70'
-                  }`}
+                  className={`border-l-[5px] ${meta.borderAccent} ${meta.rowTint} transition-colors cursor-pointer`}
                 >
-                  {/* Fila Principal Compacta (~72px) */}
-                  <div className="px-3 py-2.5 flex items-center gap-2.5 active:bg-slate-50">
+                  {/* Fila Principal Compacta con subrayado cromático y tipografía clara */}
+                  <div className="px-3 py-2.5 flex items-center gap-2.5">
                     <div className={`w-9 h-9 rounded-xl ${meta.iconBg} flex items-center justify-center flex-shrink-0`}>
-                      <meta.Icon size={17} />
+                      <meta.Icon size={18} />
                     </div>
 
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-mono font-black text-slate-900 text-xs tracking-tight flex-shrink-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-mono font-black text-slate-900 text-sm tracking-tight flex-shrink-0">
                           {a.placa || 'SIN PLACA'}
                         </span>
-                        <span className="text-slate-300 text-[10px]">•</span>
-                        <span className="text-xs font-bold text-slate-700 truncate">
+                        <span className={`px-2 py-0.5 rounded-md text-xs font-extrabold leading-tight truncate ${meta.highlightChip}`}>
                           {meta.shortLabel}
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-slate-500">
-                        <span className="tabular-nums flex-shrink-0">{formatPeruDateTime(a.fecha_hora, true)}</span>
+                      <div className="flex items-center gap-1.5 mt-1 text-xs text-slate-600">
+                        <span className="tabular-nums font-semibold flex-shrink-0">{formatPeruDateTime(a.fecha_hora, true)}</span>
                         <span className="text-slate-300">·</span>
-                        <span className="truncate">
+                        <span className="truncate font-medium">
                           {alertAddresses[a.id] || a.conductor_nombre || 'Titular / Unidad'}
                         </span>
                       </div>
@@ -353,7 +358,7 @@ export default function AlertsPage() {
                         <button
                           type="button"
                           onClick={(e) => handleAtenderClick(a, e)}
-                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-white shadow-xs active:scale-95 transition-all cursor-pointer ${meta.btnCls}`}
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-extrabold shadow-xs active:scale-95 transition-all cursor-pointer ${meta.btnCls}`}
                         >
                           Atender
                         </button>
@@ -361,7 +366,7 @@ export default function AlertsPage() {
                         getStatusBadge(a.estado, true)
                       )}
                       <span className="text-slate-400">
-                        {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                        {isExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
                       </span>
                     </div>
                   </div>
@@ -458,28 +463,22 @@ export default function AlertsPage() {
                     return (
                       <tr
                         key={a.id}
-                        className={`hover:bg-slate-50 transition-colors ${
-                          a.estado === 'pendiente'
-                            ? a.tipo === 'exceso_velocidad'
-                              ? 'bg-amber-50/35'
-                              : 'bg-red-50/25'
-                            : ''
-                        }`}
+                        className={`border-l-4 ${meta.borderAccent} ${meta.rowTint} transition-colors`}
                       >
                         <td className="px-5 py-3.5 text-slate-700 whitespace-nowrap align-top">
-                          <div className="flex items-center gap-2 font-medium tabular-nums text-xs">
+                          <div className="flex items-center gap-2 font-semibold tabular-nums text-xs">
                             <Clock size={14} className="text-slate-400" />
                             {formatPeruDateTime(a.fecha_hora, true)}
                           </div>
                         </td>
                         <td className="px-5 py-3.5 align-top">
-                          <span className={`inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-full border ${meta.badgeCls}`}>
-                            <meta.Icon size={13} />
+                          <span className={`inline-flex items-center gap-1.5 text-xs font-extrabold px-2.5 py-1 rounded-lg ${meta.highlightChip}`}>
+                            <meta.Icon size={14} />
                             <span>{meta.fullLabel}</span>
                           </span>
                         </td>
                         <td className="px-5 py-3.5 align-top">
-                          <div className="font-mono font-bold text-slate-800">{a.placa || 'Desconocido'}</div>
+                          <div className="font-mono font-black text-slate-900 text-sm">{a.placa || 'Desconocido'}</div>
                           <div className="text-slate-500 text-xs mt-0.5">{a.conductor_nombre || 'Sin conductor'}</div>
                           {hasValidAlertCoords(a) && (
                             <div className="mt-1 space-y-0.5">
@@ -540,7 +539,7 @@ export default function AlertsPage() {
                             <button
                               type="button"
                               onClick={() => handleAtenderClick(a)}
-                              className={`text-xs ${meta.btnCls} text-white font-bold px-3.5 py-2 rounded-lg shadow-xs transition-all active:scale-95 cursor-pointer`}
+                              className={`text-xs ${meta.btnCls} font-extrabold px-3.5 py-2 rounded-lg shadow-xs transition-all active:scale-95 cursor-pointer`}
                             >
                               Atender Ahora
                             </button>

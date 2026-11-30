@@ -102,11 +102,18 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
 
   if (!alertData) return null;
 
-  const headerBg = isSabotage ? 'bg-rose-700' : isSpeed ? 'bg-amber-600' : 'bg-red-600';
-  const borderClass = isSabotage
-    ? 'border-rose-600 animate-pulse-border'
+  const headerBg = isSabotage
+    ? 'bg-orange-600 text-white'
     : isSpeed
-    ? 'border-amber-500 animate-pulse-border-amber'
+    ? 'bg-yellow-400 text-slate-950'
+    : 'bg-red-600 text-white';
+  const headerSubText = isSpeed ? 'text-slate-900/80' : 'text-white/90';
+  const headerIconBg = isSpeed ? 'bg-slate-950/12 text-slate-950' : 'bg-white/20 text-white';
+  const closeBtnColor = isSpeed ? 'text-slate-900/75 hover:text-slate-950' : 'text-white/85 hover:text-white';
+  const borderClass = isSabotage
+    ? 'border-orange-500 animate-pulse-border-orange'
+    : isSpeed
+    ? 'border-yellow-400 animate-pulse-border-yellow'
     : 'border-red-600 animate-pulse-border';
 
   return (
@@ -122,9 +129,9 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
         className={`bg-white rounded-2xl shadow-2xl w-full max-w-[338px] sm:max-w-md flex flex-col overflow-hidden border-[3px] ${borderClass}`}
       >
         {/* Cabecera Compacta */}
-        <div className={`${headerBg} text-white px-3.5 py-2.5 sm:px-4 sm:py-3 flex justify-between items-center`}>
+        <div className={`${headerBg} px-3.5 py-2.5 sm:px-4 sm:py-3 flex justify-between items-center`}>
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="p-1.5 bg-white/20 rounded-full animate-pulse flex-shrink-0">
+            <div className={`p-1.5 rounded-full animate-pulse flex-shrink-0 ${headerIconBg}`}>
               {isSabotage ? (
                 <ShieldAlert size={18} />
               ) : isSpeed ? (
@@ -141,7 +148,7 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
                   ? '¡EXCESO DE VELOCIDAD!'
                   : '¡BOTÓN DE PÁNICO SOS!'}
               </h2>
-              <p className="text-[11px] text-white/90 leading-tight truncate mt-0.5">
+              <p className={`text-[11px] leading-tight truncate mt-0.5 ${headerSubText}`}>
                 {isSabotage
                   ? 'Corte de energía principal detectado'
                   : isSpeed
@@ -153,7 +160,7 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
           <button
             type="button"
             onClick={onClose}
-            className="text-white/85 hover:text-white p-1 rounded-lg flex-shrink-0 cursor-pointer"
+            className={`${closeBtnColor} p-1 rounded-lg flex-shrink-0 cursor-pointer`}
           >
             <X size={18} />
           </button>
@@ -179,12 +186,12 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
 
           {/* Tira compacta de telemetría según tipo de alerta */}
           {isSabotage && (
-            <div className="bg-rose-50 px-3 py-2 rounded-xl border border-rose-200 flex items-center justify-between text-xs">
+            <div className="bg-orange-50 px-3 py-2 rounded-xl border border-orange-200 flex items-center justify-between text-xs">
               <div>
-                <span className="text-[10px] font-bold uppercase text-rose-700 block">
+                <span className="text-[10px] font-bold uppercase text-orange-700 block">
                   Batería Vehículo
                 </span>
-                <span className="text-sm font-black text-rose-900">{batExt} V (Corte)</span>
+                <span className="text-sm font-black text-orange-950">{batExt} V (Corte)</span>
               </div>
               <div className="text-right">
                 <span className="text-[10px] font-bold uppercase text-emerald-700 block">
@@ -203,21 +210,21 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
           )}
 
           {isSpeed && (
-            <div className="bg-amber-50 px-3 py-2 rounded-xl border border-amber-200 flex items-center justify-between text-xs">
+            <div className="bg-yellow-50 px-3 py-2 rounded-xl border border-yellow-300 flex items-center justify-between text-xs">
               <div className="flex items-center gap-2">
-                <Gauge size={16} className="text-amber-700 flex-shrink-0" />
+                <Gauge size={16} className="text-yellow-700 flex-shrink-0" />
                 <div>
-                  <span className="text-[10px] font-bold uppercase text-amber-700 block">
+                  <span className="text-[10px] font-bold uppercase text-yellow-800 block">
                     Velocidad
                   </span>
-                  <span className="text-sm font-black text-amber-900">{velocidad} km/h</span>
+                  <span className="text-sm font-black text-slate-900 tabular-nums">{velocidad} km/h</span>
                 </div>
               </div>
               <div className="text-right">
-                <span className="text-[10px] font-semibold text-amber-800 block">
+                <span className="text-[10px] font-semibold text-yellow-900 block">
                   Límite: {limite} km/h
                 </span>
-                <span className="text-[10px] font-bold text-red-600 bg-red-100 px-1.5 py-0.5 rounded-full">
+                <span className="text-[10px] font-bold text-slate-900 bg-yellow-300 px-1.5 py-0.5 rounded-full tabular-nums">
                   +{Math.max(0, (velocidad || 0) - limite)} km/h
                 </span>
               </div>
@@ -319,11 +326,11 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
                 disabled={loading}
                 className={`flex-1 ${
                   isSabotage
-                    ? 'bg-rose-700 hover:bg-rose-800'
+                    ? 'bg-orange-600 hover:bg-orange-700 text-white'
                     : isSpeed
-                    ? 'bg-amber-600 hover:bg-amber-700'
-                    : 'bg-red-600 hover:bg-red-700'
-                } text-white font-bold py-2 px-3 rounded-xl text-xs sm:text-sm transition-colors shadow-md flex justify-center items-center cursor-pointer`}
+                    ? 'bg-yellow-400 hover:bg-yellow-500 text-slate-950'
+                    : 'bg-red-600 hover:bg-red-700 text-white'
+                } font-bold py-2 px-3 rounded-xl text-xs sm:text-sm transition-colors shadow-md flex justify-center items-center cursor-pointer`}
               >
                 {loading ? 'Guardando...' : 'Atender'}
               </button>
@@ -339,15 +346,22 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
           0%, 100% { border-color: #dc2626; box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.65); }
           50% { border-color: #fca5a5; box-shadow: 0 0 0 10px rgba(220, 38, 38, 0); }
         }
-        @keyframes pulse-border-amber {
-          0%, 100% { border-color: #d97706; box-shadow: 0 0 0 0 rgba(217, 119, 6, 0.65); }
-          50% { border-color: #fcd34d; box-shadow: 0 0 0 10px rgba(217, 119, 6, 0); }
+        @keyframes pulse-border-orange {
+          0%, 100% { border-color: #ea580c; box-shadow: 0 0 0 0 rgba(234, 88, 12, 0.65); }
+          50% { border-color: #fdba74; box-shadow: 0 0 0 10px rgba(234, 88, 12, 0); }
+        }
+        @keyframes pulse-border-yellow {
+          0%, 100% { border-color: #facc15; box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.65); }
+          50% { border-color: #fef08a; box-shadow: 0 0 0 10px rgba(250, 204, 21, 0); }
         }
         .animate-pulse-border {
           animation: pulse-border 2s infinite;
         }
-        .animate-pulse-border-amber {
-          animation: pulse-border-amber 2s infinite;
+        .animate-pulse-border-orange {
+          animation: pulse-border-orange 2s infinite;
+        }
+        .animate-pulse-border-yellow {
+          animation: pulse-border-yellow 2s infinite;
         }
       `
         }}

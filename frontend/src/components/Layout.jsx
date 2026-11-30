@@ -859,17 +859,32 @@ export default function Layout() {
           </div>
 
           <div className="flex items-center gap-1.5 flex-shrink-0">
-            {(activeAlert || trackingAlert) && (
-              <button
-                type="button"
-                onClick={() => trackingAlert && setActiveAlert(trackingAlert)}
-                className="flex items-center gap-1 text-[10px] font-extrabold bg-red-600 text-white px-2 py-0.5 rounded-full animate-pulse shadow-xs cursor-pointer"
-                title="Alerta activa en seguimiento — Toca para atender"
-              >
-                <AlertTriangle size={12} />
-                <span>¡SOS!</span>
-              </button>
-            )}
+            {(activeAlert || trackingAlert) && (() => {
+              const liveA = activeAlert || trackingAlert;
+              const chipCls =
+                liveA?.tipo === 'sabotaje'
+                  ? 'bg-orange-600 text-white'
+                  : liveA?.tipo === 'exceso_velocidad'
+                  ? 'bg-yellow-400 text-slate-950'
+                  : 'bg-red-600 text-white';
+              const chipLabel =
+                liveA?.tipo === 'sabotaje'
+                  ? 'Sabotaje'
+                  : liveA?.tipo === 'exceso_velocidad'
+                  ? 'Velocidad'
+                  : '¡SOS!';
+              return (
+                <button
+                  type="button"
+                  onClick={() => trackingAlert && setActiveAlert(trackingAlert)}
+                  className={`flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full animate-pulse shadow-xs cursor-pointer ${chipCls}`}
+                  title="Alerta activa en seguimiento — Toca para atender"
+                >
+                  <AlertTriangle size={12} />
+                  <span>{chipLabel}</span>
+                </button>
+              );
+            })()}
             <button
               type="button"
               onClick={handleTogglePushNotifications}
@@ -925,55 +940,63 @@ export default function Layout() {
         </header>
 
         {/* Barra Persistente "En Seguimiento" cuando el usuario pulsó Ver Mapa sin cerrar la alerta */}
-        {trackingAlert && !activeAlert && (
-          <div
-            className={`flex-shrink-0 z-40 px-3 py-2 text-white flex items-center justify-between gap-2 shadow-md select-none ${
-              trackingAlert.tipo === 'sabotaje'
-                ? 'bg-rose-700'
-                : trackingAlert.tipo === 'exceso_velocidad'
-                ? 'bg-amber-600'
-                : 'bg-red-600'
-            }`}
-          >
-            <button
-              type="button"
-              onClick={handleReopenTrackedAlert}
-              className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+        {trackingAlert && !activeAlert && (() => {
+          const isTrackSabotage = trackingAlert.tipo === 'sabotaje';
+          const isTrackSpeed = trackingAlert.tipo === 'exceso_velocidad';
+          const barColors = isTrackSabotage
+            ? 'bg-orange-600 text-white'
+            : isTrackSpeed
+            ? 'bg-yellow-400 text-slate-950'
+            : 'bg-red-600 text-white';
+          const subTextCls = isTrackSpeed ? 'text-slate-900/80' : 'text-white/85';
+          const dotCls = isTrackSpeed ? 'bg-slate-950' : 'bg-white';
+          const muteBtnCls = isTrackSpeed
+            ? 'bg-slate-950/12 hover:bg-slate-950/20 text-slate-950'
+            : 'bg-white/15 hover:bg-white/25 text-white';
+          return (
+            <div
+              className={`flex-shrink-0 z-40 px-3 py-2 flex items-center justify-between gap-2 shadow-md select-none ${barColors}`}
             >
-              <span className="w-2 h-2 rounded-full bg-white animate-ping flex-shrink-0" />
-              <div className="min-w-0">
-                <p className="text-[11px] sm:text-xs font-black uppercase tracking-wide truncate leading-tight">
-                  En Seguimiento · {trackingAlert.placa || 'Unidad'} ·{' '}
-                  {trackingAlert.tipo === 'sabotaje'
-                    ? 'Sabotaje'
-                    : trackingAlert.tipo === 'exceso_velocidad'
-                    ? `Velocidad (${trackingAlert.velocidad || 0} km/h)`
-                    : 'Botón de Pánico SOS'}
-                </p>
-                <p className="text-[10px] text-white/85 truncate leading-tight">
-                  Caso abierto pendiente de atención — toca para registrar cierre
-                </p>
-              </div>
-            </button>
-            <div className="flex items-center gap-1.5 flex-shrink-0">
-              <button
-                type="button"
-                onClick={handleToggleTrackingSound}
-                className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white active:scale-95 transition-all cursor-pointer"
-                title={trackingMuted ? 'Reactivar aviso sonoro' : 'Silenciar aviso sonoro'}
-              >
-                {trackingMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
-              </button>
               <button
                 type="button"
                 onClick={handleReopenTrackedAlert}
-                className="px-2.5 py-1 rounded-lg bg-white text-slate-900 font-extrabold text-[11px] sm:text-xs shadow-xs active:scale-95 transition-all cursor-pointer"
+                className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
               >
-                Atender
+                <span className={`w-2 h-2 rounded-full animate-ping flex-shrink-0 ${dotCls}`} />
+                <div className="min-w-0">
+                  <p className="text-[11px] sm:text-xs font-black uppercase tracking-wide truncate leading-tight">
+                    En Seguimiento · {trackingAlert.placa || 'Unidad'} ·{' '}
+                    {isTrackSabotage
+                      ? 'Sabotaje'
+                      : isTrackSpeed
+                      ? `Velocidad (${trackingAlert.velocidad || 0} km/h)`
+                      : 'Botón de Pánico SOS'}
+                  </p>
+                  <p className={`text-[10px] truncate leading-tight ${subTextCls}`}>
+                    Caso abierto pendiente de atención — toca para registrar cierre
+                  </p>
+                </div>
               </button>
+              <div className="flex items-center gap-1.5 flex-shrink-0">
+                <button
+                  type="button"
+                  onClick={handleToggleTrackingSound}
+                  className={`p-1.5 rounded-lg active:scale-95 transition-all cursor-pointer ${muteBtnCls}`}
+                  title={trackingMuted ? 'Reactivar aviso sonoro' : 'Silenciar aviso sonoro'}
+                >
+                  {trackingMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleReopenTrackedAlert}
+                  className="px-2.5 py-1 rounded-lg bg-white text-slate-900 font-extrabold text-[11px] sm:text-xs shadow-xs active:scale-95 transition-all cursor-pointer"
+                >
+                  Atender
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Contenido Principal acotado estrictamente entre el Header superior y el BottomNav inferior */}
         <main

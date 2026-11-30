@@ -264,6 +264,13 @@ def _send_fcm_push(fcm_token: str, title: str, body: str, url: str, tag: str) ->
         return True, False
 
     fcm_url = f"https://fcm.googleapis.com/v1/projects/{project_id}/messages:send"
+    notif_color = "#DC2626"
+    tag_l = (tag or "").lower()
+    if "sabotage" in tag_l or "sabotaje" in tag_l:
+        notif_color = "#EA580C"
+    elif "speed" in tag_l or "velocidad" in tag_l:
+        notif_color = "#EAB308"
+
     message_payload = {
         "message": {
             "token": fcm_token,
@@ -282,6 +289,7 @@ def _send_fcm_push(fcm_token: str, title: str, body: str, url: str, tag: str) ->
                 "ttl": "300s",
                 "notification": {
                     "channel_id": "copai_emergency_alerts",
+                    "color": notif_color,
                     "sound": "default",
                     "notification_priority": "PRIORITY_MAX",
                     "visibility": "PUBLIC",
