@@ -14,6 +14,7 @@ import { usePWA } from '../pwa/usePWA';
 import InstallPwaModal from '../pwa/InstallPwaModal';
 import MobileBottomNav from './MobileBottomNav';
 import { emitLiveSync, readFlotaMessage, useLiveSync } from '../utils/liveSync';
+import { clearVehicleAlertInAllFleetCaches } from '../utils/fleet';
 import {
   getNotificationPermissionState,
   subscribeUserToPush,
@@ -554,7 +555,20 @@ export default function Layout() {
       if (lastJsonMessage.alerta_id) {
         dismissedAlertIdsRef.current.add(Number(lastJsonMessage.alerta_id));
       }
+      if (lastJsonMessage.vehiculo_id) {
+        clearVehicleAlertInAllFleetCaches(lastJsonMessage.vehiculo_id, {
+          keepSabotaje: Boolean(lastJsonMessage.has_pending_sabotaje),
+          keepPanico: Boolean(lastJsonMessage.has_pending_panico),
+        });
+      }
       setActiveAlert((curr) => {
+        if (curr && Number(curr.id) === Number(lastJsonMessage.alerta_id)) {
+          siren.stop();
+          return null;
+        }
+        return curr;
+      });
+      setTrackingAlert((curr) => {
         if (curr && Number(curr.id) === Number(lastJsonMessage.alerta_id)) {
           siren.stop();
           return null;
@@ -658,6 +672,10 @@ export default function Layout() {
     setTrackingAlert(null);
     setTrackingMuted(false);
     if (resolved) {
+      clearVehicleAlertInAllFleetCaches(resolved.vehiculo_id, {
+        keepSabotaje: false,
+        keepPanico: false,
+      });
       emitLiveSync({
         type: 'alert_resolved',
         alerta_id: resolved.id,

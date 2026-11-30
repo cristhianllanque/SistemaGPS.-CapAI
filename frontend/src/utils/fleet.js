@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import { API_BASE_URL } from '../config';
 import { parseServerUTC } from './peruTime';
+import { useLiveSync } from './liveSync';
 
 export function hasValidPosition(reading) {
   const lat = reading?.latitud;
@@ -84,6 +85,41 @@ function writeCachedFleet(empresaId, archived, list) {
   } catch {}
 }
 
+/**
+ * Limpia de inmediato las banderas de sabotaje/pánico de un vehículo en TODOS los cachés
+ * locales de flota cuando una alerta se atiende desde cualquier dispositivo (PC, iPhone o Android).
+ */
+export function clearVehicleAlertInAllFleetCaches(vehiculoId, { keepSabotaje = false, keepPanico = false } = {}) {
+  if (typeof window === 'undefined' || !vehiculoId) return;
+  const targetId = Number(vehiculoId);
+  try {
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith('copai_fleet_v3:')) continue;
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) continue;
+      let changed = false;
+      const updated = parsed.map((v) => {
+        if (Number(v?.id) !== targetId || !v?.ultima_lectura) return v;
+        changed = true;
+        return {
+          ...v,
+          ultima_lectura: {
+            ...v.ultima_lectura,
+            sabotaje: Boolean(keepSabotaje),
+            boton_panico: Boolean(keepPanico),
+          },
+        };
+      });
+      if (changed) {
+        localStorage.setItem(key, JSON.stringify(updated));
+      }
+    }
+  } catch {}
+}
+
 export function useFleetVehicles(token, empresaId, archived = false) {
   const [vehiculos, setVehiculos] = useState(() => readCachedFleet(empresaId, archived));
   const [loading, setLoading] = useState(() => readCachedFleet(empresaId, archived).length === 0);
@@ -159,7 +195,15 @@ export function useFleetVehicles(token, empresaId, archived = false) {
             const newer = parseServerUTC(cached.ultima_lectura?.timestamp);
             const incoming = parseServerUTC(vehicle.ultima_lectura?.timestamp);
             if (newer && (!incoming || newer > incoming)) {
-              return { ...vehicle, ultima_lectura: cached.ultima_lectura };
+              // Conservar telemetría más reciente del socket, PERO respetar siempre el estado autoritativo de alertas del servidor
+              return {
+                ...vehicle,
+                ultima_lectura: {
+                  ...cached.ultima_lectura,
+                  sabotaje: Boolean(vehicle.ultima_lectura?.sabotaje),
+                  boton_panico: Boolean(vehicle.ultima_lectura?.boton_panico),
+                },
+              };
             }
           }
           const update = pending.get(vehicle.id);
@@ -220,6 +264,31 @@ export function useFleetVehicles(token, empresaId, archived = false) {
       request.current?.abort();
     };
   }, [refresh, empresaId, archived]);
+
+  // Escuchar resolución de alertas en vivo (desde este u otro dispositivo) para limpiar Sabotaje/Pánico al instante
+  useLiveSync(['alertas'], (detail) => {
+    if (!detail || detail.type !== 'alert_resolved') return;
+    const targetVehId = Number(detail.vehiculo_id);
+    if (!targetVehId) return;
+    const keepSabotaje = Boolean(detail.has_pending_sabotaje);
+    const keepPanico = Boolean(detail.has_pending_panico);
+    clearVehicleAlertInAllFleetCaches(targetVehId, { keepSabotaje, keepPanico });
+    setVehiculos((current) => {
+      const next = current.map((v) => {
+        if (Number(v.id) !== targetVehId || !v.ultima_lectura) return v;
+        return {
+          ...v,
+          ultima_lectura: {
+            ...v.ultima_lectura,
+            sabotaje: keepSabotaje,
+            boton_panico: keepPanico,
+          },
+        };
+      });
+      writeCachedFleet(empresaId, archived, next);
+      return next;
+    });
+  }, true);
 
   return { vehiculos, setVehiculos, loading, fleetError, refresh, receiveTelemetry };
 }

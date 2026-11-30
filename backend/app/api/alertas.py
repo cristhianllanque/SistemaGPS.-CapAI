@@ -130,6 +130,21 @@ def atender_alerta(
     alerta.observaciones_atencion = new_obs
     alerta.usuario_atendio_id = current_user.id
     alerta.fecha_atencion = datetime.utcnow()
+
+    # Cerrar también cualquier duplicado pendiente antiguo del mismo tipo en este vehículo
+    # para que al atender no quede el vehículo atascado en "Sabotaje Batería" o "Pánico"
+    older_dupes = db.query(models.AlertaPanico).filter(
+        models.AlertaPanico.vehiculo_id == vehiculo.id,
+        models.AlertaPanico.tipo == alerta.tipo,
+        models.AlertaPanico.estado == 'pendiente',
+        models.AlertaPanico.id != alerta.id,
+    ).all()
+    for dup in older_dupes:
+        dup.estado = payload.estado
+        dup.observaciones_atencion = new_obs
+        dup.usuario_atendio_id = current_user.id
+        dup.fecha_atencion = alerta.fecha_atencion
+
     db.commit()
 
     has_pending_sab = db.query(models.AlertaPanico.id).filter(
@@ -142,6 +157,16 @@ def atender_alerta(
         models.AlertaPanico.estado == 'pendiente',
         models.AlertaPanico.tipo == 'panico'
     ).first() is not None
+
+    # Sincronizar el caché en vivo de telemetría del servidor para que Mis Vehículos y Mapa reflejen el cierre de inmediato
+    try:
+        from app.services.tcp_listener import LATEST_LIVE_TELEMETRY
+        for (vid, _did), live_entry in list(LATEST_LIVE_TELEMETRY.items()):
+            if int(vid) == int(vehiculo.id) and isinstance(live_entry, dict):
+                live_entry["sabotaje"] = has_pending_sab
+                live_entry["boton_panico"] = has_pending_panic
+    except Exception:
+        pass
 
     manager.notify_sync(vehiculo.empresa_id, {
         "type": "alert_resolved",
