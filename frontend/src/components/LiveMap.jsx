@@ -6,6 +6,7 @@ import { AlertTriangle, Navigation, RotateCcw, Compass, X, ExternalLink, LocateF
 import { hasValidPosition } from '../utils/fleet';
 import { parseServerUTC, formatPeruTime, formatPeruDateTime } from '../utils/peruTime';
 import { useVehicleAddresses } from '../utils/reverseGeocode';
+import ResguardoButton from './ResguardoButton';
 
 // Ícono vectorial limpio de carrito/vehículo (mismo estilo de Mis Vehículos)
 const CAR_SVG_ICON = `
@@ -561,6 +562,7 @@ export default function LiveMap({
         <div className="absolute top-16 md:top-4 left-1/2 -translate-x-1/2 z-[1000] bg-slate-900/90 backdrop-blur-sm text-white px-3.5 sm:px-4 py-1.5 sm:py-2 rounded-full shadow-xl flex items-center gap-2 sm:gap-3 border border-slate-700 text-xs sm:text-sm max-w-[94vw]">
           <Navigation size={14} className="text-blue-400 shrink-0" />
           <span className="truncate">Siguiendo: <strong>{trackedVehicle.placa}</strong></span>
+          <ResguardoButton vehiculo={trackedVehicle} size="sm" darkSurface />
           {isTrackedSpeeding && (
             <span className="text-[10px] sm:text-xs bg-amber-500/30 text-amber-300 border border-amber-500/50 px-2 py-0.5 rounded-full font-bold flex items-center gap-1 animate-pulse shrink-0">
               ⚡ {trackedVehicle.ultima_lectura?.velocidad} km/h
@@ -647,6 +649,24 @@ export default function LiveMap({
             bearingRef={bearingRef}
             onMapReady={(m) => { mapInstanceRef.current = m; }}
           />
+
+        {/* PERÍMETRO VISUAL DE MODO RESGUARDO (Halo azul de 50m alrededor de cada unidad protegida) */}
+        {vehiculos
+          .filter((v) => v?.modo_resguardo && v.resguardo_lat != null && v.resguardo_lng != null)
+          .map((v) => (
+            <Circle
+              key={`resguardo-zone-${v.id}`}
+              center={[v.resguardo_lat, v.resguardo_lng]}
+              radius={v.resguardo_radio_m || 50}
+              pathOptions={{
+                color: '#4f46e5',
+                fillColor: '#6366f1',
+                fillOpacity: 0.14,
+                weight: 2,
+                dashArray: '6 5'
+              }}
+            />
+          ))}
 
         {/* MARCADOR DE LA UBICACIÓN ACTUAL DEL CELULAR (Exclusivo Móvil) */}
         {isMobileApp && userCoords && (

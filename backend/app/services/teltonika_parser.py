@@ -198,6 +198,13 @@ class TeltonikaCodec8Parser:
             ain1_val = io_dict.get(9)
             ain1_panic = isinstance(ain1_val, (int, float)) and ain1_val >= 8000
             unplug_detected = bool(io_dict[252]) if 252 in io_dict else (io_event_id == 252)
+            # Sensores de Modo Resguardo (acelerómetro 3D + detección RF de Jammer en Teltonika FMC920/FMC130):
+            # - AVL ID 240: Movement (movimiento por acelerómetro)
+            # - AVL ID 246: Towing Detection (remolque / inclinación / levante en moto o grúa)
+            # - AVL ID 249: Jamming Detection (inhibidor de señal GSM/GNSS)
+            movimiento_sensor = bool(io_dict[240]) if 240 in io_dict else (io_event_id == 240)
+            remolque_towing = bool(io_dict[246]) if 246 in io_dict else (io_event_id == 246)
+            jamming_detectado = bool(io_dict[249]) if 249 in io_dict else (io_event_id == 249)
 
             record = {
                 'timestamp': timestamp,
@@ -212,6 +219,9 @@ class TeltonikaCodec8Parser:
                 'boton_panico': bool(din2_panic),
                 'boton_panico_ain1': bool(ain1_panic),
                 'unplug_sabotaje': bool(unplug_detected),
+                'movimiento_sensor': bool(movimiento_sensor),
+                'remolque_towing': bool(remolque_towing),
+                'jamming_detectado': bool(jamming_detectado),
                 'bateria_ext': round(io_dict[66] / 1000.0, 2) if 66 in io_dict else None,
                 'bateria_int': round(io_dict[67] / 1000.0, 2) if 67 in io_dict else None,
                 'bateria_porcentaje': int(io_dict[113]) if 113 in io_dict else (calculate_liion_battery_percentage(io_dict[67]) if 67 in io_dict and io_dict[67] > 0 else None),

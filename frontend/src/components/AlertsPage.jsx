@@ -15,7 +15,9 @@ import {
   ChevronUp,
   MapPin,
   ExternalLink,
-  Map as MapIcon
+  Map as MapIcon,
+  ShieldCheck,
+  Radio
 } from 'lucide-react';
 import { formatPeruDateTime } from '../utils/peruTime';
 import AlertaPanicoModal from './AlertaPanicoModal';
@@ -72,14 +74,16 @@ export default function AlertsPage() {
     let panico = 0;
     let sabotaje = 0;
     let velocidad = 0;
+    let resguardo = 0;
     let pendientes = 0;
     for (const a of alertas) {
       if (a.tipo === 'panico') panico += 1;
       else if (a.tipo === 'sabotaje') sabotaje += 1;
       else if (a.tipo === 'exceso_velocidad') velocidad += 1;
+      else if (a.tipo === 'movimiento_resguardo' || a.tipo === 'jammer') resguardo += 1;
       if (a.estado === 'pendiente') pendientes += 1;
     }
-    return { total: alertas.length, panico, sabotaje, velocidad, pendientes };
+    return { total: alertas.length, panico, sabotaje, velocidad, resguardo, pendientes };
   }, [alertas]);
 
   const filteredAlertas = useMemo(() => {
@@ -88,6 +92,7 @@ export default function AlertsPage() {
       if (filterTipo === 'panico') return a.tipo === 'panico';
       if (filterTipo === 'sabotaje') return a.tipo === 'sabotaje';
       if (filterTipo === 'velocidad') return a.tipo === 'exceso_velocidad';
+      if (filterTipo === 'resguardo') return a.tipo === 'movimiento_resguardo' || a.tipo === 'jammer';
       return true;
     });
   }, [alertas, filterTipo, soloPendientes]);
@@ -163,6 +168,20 @@ export default function AlertsPage() {
         actionBtn: 'bg-slate-900 text-amber-200 hover:bg-slate-800',
       };
     }
+    if (alerta.tipo === 'jammer' || alerta.tipo === 'movimiento_resguardo') {
+      const isJam = alerta.tipo === 'jammer';
+      return {
+        label: isJam ? 'Posible Jammer / Sin Señal' : 'Movimiento en Modo Resguardo',
+        metric: isJam ? 'JAMMER' : 'RESGUARDO',
+        Icon: isJam ? Radio : ShieldCheck,
+        bodyStyle: { background: 'linear-gradient(135deg, #5658CE 0%, #4849B8 100%)' },
+        footerStyle: { backgroundColor: '#6B6DDC' },
+        textMain: 'text-white',
+        textMuted: 'text-white/85',
+        badgeBg: 'bg-black/15 text-white border-white/20',
+        actionBtn: 'bg-white text-indigo-700 hover:bg-indigo-50',
+      };
+    }
     return {
       label: 'Botón de Pánico SOS',
       metric: 'SOS',
@@ -187,6 +206,7 @@ export default function AlertsPage() {
     { id: 'panico', label: 'Pánico', count: counts.panico, Icon: ShieldAlert, activeCls: 'bg-[#D24343] text-white shadow-xs' },
     { id: 'sabotaje', label: 'Sabotaje', count: counts.sabotaje, Icon: Unplug, activeCls: 'bg-[#DD6E32] text-white shadow-xs' },
     { id: 'velocidad', label: 'Velocidad', count: counts.velocidad, Icon: Gauge, activeCls: 'bg-[#E3B739] text-slate-900 shadow-xs' },
+    { id: 'resguardo', label: 'Resguardo', count: counts.resguardo, Icon: ShieldCheck, activeCls: 'bg-[#5658CE] text-white shadow-xs' },
   ];
 
   return (
@@ -215,7 +235,7 @@ export default function AlertsPage() {
 
       {/* Barra Superior Limpia a Ancho Completo (Sin textos de relleno) */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 w-full">
-        <div className="grid grid-cols-4 sm:flex bg-slate-200/80 p-1 rounded-xl gap-1 flex-1 sm:flex-initial">
+        <div className="grid grid-cols-5 sm:flex bg-slate-200/80 p-1 rounded-xl gap-1 flex-1 sm:flex-initial">
           {filterTabs.map((tab) => {
             const isActive = filterTipo === tab.id;
             return (

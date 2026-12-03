@@ -270,6 +270,8 @@ def _send_fcm_push(fcm_token: str, title: str, body: str, url: str, tag: str) ->
         notif_color = "#EA580C"
     elif "speed" in tag_l or "velocidad" in tag_l:
         notif_color = "#EAB308"
+    elif "resguardo" in tag_l or "jammer" in tag_l:
+        notif_color = "#4F46E5"
 
     message_payload = {
         "message": {

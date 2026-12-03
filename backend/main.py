@@ -64,6 +64,16 @@ def ensure_vehicle_lifecycle_columns():
             conn.execute(text(f"ALTER TABLE vehiculos ADD COLUMN gps_asignado_at {datetime_type} NULL"))
         if "baja_individual_at" not in columns:
             conn.execute(text("ALTER TABLE vehiculos ADD COLUMN baja_individual_at DATETIME NULL"))
+        if "modo_resguardo" not in columns:
+            conn.execute(text("ALTER TABLE vehiculos ADD COLUMN modo_resguardo BOOLEAN DEFAULT FALSE"))
+        if "resguardo_lat" not in columns:
+            conn.execute(text("ALTER TABLE vehiculos ADD COLUMN resguardo_lat FLOAT NULL"))
+        if "resguardo_lng" not in columns:
+            conn.execute(text("ALTER TABLE vehiculos ADD COLUMN resguardo_lng FLOAT NULL"))
+        if "resguardo_radio_m" not in columns:
+            conn.execute(text("ALTER TABLE vehiculos ADD COLUMN resguardo_radio_m INT DEFAULT 50"))
+        if "resguardo_activado_at" not in columns:
+            conn.execute(text("ALTER TABLE vehiculos ADD COLUMN resguardo_activado_at DATETIME NULL"))
 
 ensure_vehicle_lifecycle_columns()
 
@@ -86,6 +96,123 @@ async def maintenance_cleanup_loop():
         await asyncio.to_thread(purge_old_gps_readings, 180)
         await asyncio.sleep(86400)
 
+
+def check_resguardo_signal_loss_sync():
+    """
+    Vigilante Anti-Jammer en el servidor:
+    Revisa únicamente vehículos con Modo Resguardo activo cuyo GPS estaba reportando en línea
+    y perdió señal súbitamente por más de 6 minutos (ventana 6 a 30 min para no re-alertar equipos
+    que ya estaban apagados desde días atrás).
+    """
+    from app.services.push_service import send_web_push_sync
+
+    now_utc = datetime.utcnow()
+    alerts_to_notify = []
+    try:
+        with SessionLocal() as db:
+            armed_vehicles = (
+                db.query(models.Vehiculo)
+                .filter(
+                    models.Vehiculo.activo == True,
+                    models.Vehiculo.modo_resguardo == True,
+                    models.Vehiculo.dispositivo_id.isnot(None),
+                )
+                .all()
+            )
+            for v in armed_vehicles:
+                dev = v.dispositivo
+                if not dev or not dev.activo or not dev.ultima_conexion:
+                    continue
+                # Solo evaluar si el dispositivo reportó después de (o poco antes de) activar el Modo Resguardo
+                armed_at = v.resguardo_activado_at or now_utc
+                if dev.ultima_conexion < (armed_at - timedelta(minutes=10)):
+                    continue
+                offline_secs = (now_utc - dev.ultima_conexion).total_seconds()
+                if offline_secs < 360 or offline_secs > 1800:
+                    continue
+
+                # Evitar duplicados si ya existe una alerta 'jammer' pendiente o atendida tras activar el resguardo
+                existing = (
+                    db.query(models.AlertaPanico)
+                    .filter(
+                        models.AlertaPanico.vehiculo_id == v.id,
+                        models.AlertaPanico.tipo == "jammer",
+                        models.AlertaPanico.fecha_hora >= armed_at,
+                    )
+                    .first()
+                )
+                if existing:
+                    continue
+
+                lat = v.resguardo_lat or 0.0
+                lng = v.resguardo_lng or 0.0
+                obs = (
+                    f"Pérdida súbita de señal GPS/4G ({int(offline_secs // 60)} min sin respuesta) "
+                    f"durante Modo Resguardo. Posible inhibidor de señal (Jammer) o zona blindada."
+                )
+                alerta = models.AlertaPanico(
+                    vehiculo_id=v.id,
+                    latitud=lat,
+                    longitud=lng,
+                    estado="pendiente",
+                    tipo="jammer",
+                    fecha_hora=now_utc,
+                    observaciones_atencion=obs,
+                )
+                db.add(alerta)
+                db.flush()
+                alerts_to_notify.append(
+                    {
+                        "alerta_id": alerta.id,
+                        "empresa_id": v.empresa_id,
+                        "vehiculo_id": v.id,
+                        "placa": v.placa,
+                        "conductor": v.conductor.nombre if v.conductor else "Titular / Unidad",
+                        "latitud": lat,
+                        "longitud": lng,
+                        "fecha_hora": now_utc.isoformat() + "Z",
+                        "offline_mins": int(offline_secs // 60),
+                    }
+                )
+            if alerts_to_notify:
+                db.commit()
+    except Exception as exc:
+        print(f"[RESGUARDO WATCHDOG WARN] {exc}", flush=True)
+        return
+
+    for item in alerts_to_notify:
+        manager.notify_sync(
+            item["empresa_id"],
+            {
+                "type": "resguardo_alert",
+                "alerta_id": item["alerta_id"],
+                "vehiculo_id": item["vehiculo_id"],
+                "placa": item["placa"],
+                "conductor": item["conductor"],
+                "latitud": item["latitud"],
+                "longitud": item["longitud"],
+                "tipo": "jammer",
+                "fecha_hora": item["fecha_hora"],
+                "message": f"¡Posible inhibidor de señal (Jammer)! {item['placa']} perdió conexión hace {item['offline_mins']} min en Modo Resguardo.",
+            },
+        )
+        send_web_push_sync(
+            empresa_id=item["empresa_id"],
+            title=f"🟣 ¡POSIBLE JAMMER / SIN SEÑAL! ({item['placa']})",
+            body=f"Pérdida súbita de señal ({item['offline_mins']} min) en Modo Resguardo. Verifica tu unidad de inmediato.",
+            url="/monitoreo",
+            tag=f"copai-jammer-{item['vehiculo_id']}",
+        )
+
+
+async def resguardo_watchdog_loop():
+    """Vigila cada 60s vehículos en Modo Resguardo para detectar pérdida súbita de señal (posible Jammer)."""
+    await asyncio.sleep(45)
+    while True:
+        await asyncio.to_thread(check_resguardo_signal_loss_sync)
+        await asyncio.sleep(60)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     manager.set_loop(asyncio.get_running_loop())
@@ -95,18 +222,17 @@ async def lifespan(app: FastAPI):
     # Start the Teltonika TCP Server in the background
     tcp_task = asyncio.create_task(start_tcp_server(host='0.0.0.0', port=5000))
     cleanup_task = asyncio.create_task(maintenance_cleanup_loop())
+    watchdog_task = asyncio.create_task(resguardo_watchdog_loop())
     yield
     # Cancel tasks on shutdown
     tcp_task.cancel()
     cleanup_task.cancel()
-    try:
-        await tcp_task
-    except asyncio.CancelledError:
-        pass
-    try:
-        await cleanup_task
-    except asyncio.CancelledError:
-        pass
+    watchdog_task.cancel()
+    for bg_task in (tcp_task, cleanup_task, watchdog_task):
+        try:
+            await bg_task
+        except asyncio.CancelledError:
+            pass
 
 app = FastAPI(title=settings.PROJECT_NAME, lifespan=lifespan)
 

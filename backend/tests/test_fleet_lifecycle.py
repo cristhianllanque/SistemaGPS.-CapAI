@@ -450,3 +450,59 @@ class TestFleetLifecycle(unittest.TestCase):
             )
             # Alerta vehicular de destination llega a las suscripciones Android registradas de destination
             self.assertEqual(push_service.send_web_push_sync(self.destination.id, "Alerta", "Test"), 2)
+
+    def test_modo_resguardo_detects_ignition_notice_movement_geofence_and_jammer(self):
+        self.link(self.first)
+        now = datetime.utcnow()
+        # Guardar posición inicial estacionado
+        tcp_listener.save_records_to_db(
+            self.device_id,
+            self.imei,
+            [self.record(now, satellites=10, latitude=-15.4980, longitude=-70.1330)],
+        )
+
+        # Activar Modo Resguardo (radio 50m)
+        res_on = vehiculos.toggle_modo_resguardo(
+            self.first.id,
+            schemas.VehiculoResguardoToggle(activo=True, radio_m=50),
+            self.db,
+            self.admin,
+        )
+        self.assertTrue(res_on["modo_resguardo"])
+        self.assertAlmostEqual(res_on["resguardo_lat"], -15.4980, places=4)
+
+        # 1) Encendido de motor en el mismo lugar -> notificación simple (sin alerta crítica de movimiento)
+        ign_rec = self.record(now + timedelta(seconds=10), satellites=10, latitude=-15.4980, longitude=-70.1330)
+        ign_rec["ignicion"] = True
+        saved_ign = tcp_listener.save_records_to_db(self.device_id, self.imei, [ign_rec])
+        self.assertIsNotNone(saved_ign["resguardo_ignition_notice"])
+        self.assertIsNone(saved_ign["resguardo_alert_info"])
+
+        # 2) Movimiento / remolque con motor apagado (Towing AVL 246) -> alerta crítica movimiento_resguardo
+        tow_rec = self.record(now + timedelta(seconds=20), satellites=10, latitude=-15.4980, longitude=-70.1330)
+        tow_rec["ignicion"] = False
+        tow_rec["remolque_towing"] = True
+        saved_tow = tcp_listener.save_records_to_db(self.device_id, self.imei, [tow_rec])
+        self.assertIsNotNone(saved_tow["resguardo_alert_info"])
+        self.assertEqual(saved_tow["resguardo_alert_info"]["tipo"], "movimiento_resguardo")
+
+        # 3) Interferencia / Jammer (AVL 249) -> alerta crítica jammer
+        jam_rec = self.record(now + timedelta(seconds=30), satellites=10, latitude=-15.4980, longitude=-70.1330)
+        jam_rec["jamming_detectado"] = True
+        saved_jam = tcp_listener.save_records_to_db(self.device_id, self.imei, [jam_rec])
+        self.assertIsNotNone(saved_jam["resguardo_alert_info"])
+        self.assertEqual(saved_jam["resguardo_alert_info"]["tipo"], "jammer")
+
+        # 4) Desactivar Modo Resguardo -> deja de generar eventos de resguardo
+        res_off = vehiculos.toggle_modo_resguardo(
+            self.first.id,
+            schemas.VehiculoResguardoToggle(activo=False),
+            self.db,
+            self.admin,
+        )
+        self.assertFalse(res_off["modo_resguardo"])
+        after_off = self.record(now + timedelta(seconds=40), satellites=10, latitude=-15.5050, longitude=-70.1400)
+        after_off["ignicion"] = True
+        saved_off = tcp_listener.save_records_to_db(self.device_id, self.imei, [after_off])
+        self.assertIsNone(saved_off["resguardo_ignition_notice"])
+        self.assertIsNone(saved_off["resguardo_alert_info"])

@@ -466,6 +466,101 @@ def haversine(lat1, lon1, lat2, lon2):
     c = 2 * math.asin(math.sqrt(a))
     return R * c
 
+@router.put("/{vehiculo_id}/resguardo")
+def toggle_modo_resguardo(
+    vehiculo_id: int,
+    payload: schemas.VehiculoResguardoToggle,
+    db: Session = Depends(get_db),
+    current_user: models.Usuario = Depends(get_current_user),
+):
+    """
+    Activa o desactiva el Modo Resguardo (Parqueo Seguro) para un vehículo.
+    Al activar, congela el punto de estacionamiento (geocerca automática de 50m)
+    y habilita la vigilancia de encendido, movimiento/remolque con motor apagado y Jammer.
+    """
+    vehiculo = db.query(models.Vehiculo).filter(models.Vehiculo.id == vehiculo_id, models.Vehiculo.activo == True).first()
+    if not vehiculo:
+        raise HTTPException(status_code=404, detail="Vehículo no encontrado")
+    if current_user.rol != "superadmin" and vehiculo.empresa_id != current_user.empresa_id:
+        raise HTTPException(status_code=403, detail="No tienes permisos sobre este vehículo")
+
+    now_utc = datetime.utcnow()
+    if payload.activo:
+        from app.services.tcp_listener import LATEST_LIVE_TELEMETRY
+        lat = None
+        lng = None
+        if vehiculo.dispositivo_id:
+            live_mem = LATEST_LIVE_TELEMETRY.get((vehiculo.id, vehiculo.dispositivo_id)) or {}
+            c_lat = live_mem.get("latitud")
+            c_lng = live_mem.get("longitud")
+            if c_lat is not None and c_lng is not None and (c_lat != 0 or c_lng != 0):
+                lat, lng = float(c_lat), float(c_lng)
+        if lat is None or lng is None:
+            last_lec = (
+                db.query(models.LecturaGPS.latitud, models.LecturaGPS.longitud)
+                .filter(
+                    models.LecturaGPS.vehiculo_id == vehiculo.id,
+                    (models.LecturaGPS.latitud != 0) | (models.LecturaGPS.longitud != 0),
+                )
+                .order_by(models.LecturaGPS.timestamp.desc())
+                .first()
+            )
+            if last_lec:
+                lat, lng = float(last_lec[0]), float(last_lec[1])
+
+        vehiculo.modo_resguardo = True
+        vehiculo.resguardo_lat = lat
+        vehiculo.resguardo_lng = lng
+        vehiculo.resguardo_radio_m = payload.radio_m or 50
+        vehiculo.resguardo_activado_at = now_utc
+    else:
+        vehiculo.modo_resguardo = False
+        vehiculo.resguardo_activado_at = None
+
+    db.commit()
+    db.refresh(vehiculo)
+
+    try:
+        from app.services.tcp_listener import RESGUARDO_IGNITION_NOTIFIED_AT
+        RESGUARDO_IGNITION_NOTIFIED_AT.pop(vehiculo.id, None)
+    except Exception:
+        pass
+
+    manager.notify_sync(
+        vehiculo.empresa_id,
+        {
+            "type": "resguardo_updated",
+            "entity": "vehiculos",
+            "vehiculo_id": vehiculo.id,
+            "placa": vehiculo.placa,
+            "modo_resguardo": bool(vehiculo.modo_resguardo),
+            "resguardo_lat": vehiculo.resguardo_lat,
+            "resguardo_lng": vehiculo.resguardo_lng,
+            "resguardo_radio_m": vehiculo.resguardo_radio_m or 50,
+            "resguardo_activado_at": (
+                vehiculo.resguardo_activado_at.isoformat() + "Z"
+                if vehiculo.resguardo_activado_at
+                else None
+            ),
+        },
+    )
+
+    return {
+        "status": "ok",
+        "vehiculo_id": vehiculo.id,
+        "placa": vehiculo.placa,
+        "modo_resguardo": bool(vehiculo.modo_resguardo),
+        "resguardo_lat": vehiculo.resguardo_lat,
+        "resguardo_lng": vehiculo.resguardo_lng,
+        "resguardo_radio_m": vehiculo.resguardo_radio_m or 50,
+        "resguardo_activado_at": (
+            vehiculo.resguardo_activado_at.isoformat() + "Z"
+            if vehiculo.resguardo_activado_at
+            else None
+        ),
+    }
+
+
 @router.get("/{vehiculo_id}/historial", response_model=schemas.HistorialResponse)
 def get_historial(
     vehiculo_id: int,

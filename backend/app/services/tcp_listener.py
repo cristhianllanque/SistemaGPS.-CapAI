@@ -1,4 +1,5 @@
 import asyncio
+import math
 import struct
 import logging
 from datetime import datetime, timedelta, timezone
@@ -14,6 +15,19 @@ logger = logging.getLogger(__name__)
 # para reflejar ignición (Motor ON/OFF), voltajes, batería interna y alertas en tiempo real
 # incluso cuando el GPS está bajo techo (0 satélites) sin pisar la última coordenada válida.
 LATEST_LIVE_TELEMETRY = {}
+# Cooldown por vehículo para notificación simple de encendido en Modo Resguardo (evita spam cada 10s)
+RESGUARDO_IGNITION_NOTIFIED_AT = {}
+
+
+def _haversine_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    earth_r = 6371000.0
+    d_lat = math.radians(lat2 - lat1)
+    d_lon = math.radians(lon2 - lon1)
+    a = (
+        math.sin(d_lat / 2.0) ** 2
+        + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(d_lon / 2.0) ** 2
+    )
+    return 2.0 * earth_r * math.asin(min(1.0, math.sqrt(a)))
 
 async def run_in_thread(func, *args, **kwargs):
     return await asyncio.to_thread(func, *args, **kwargs)
@@ -34,6 +48,8 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
     panic_alert_id = None
     speed_alert_info = None
     sabotage_alert_info = None
+    resguardo_alert_info = None
+    resguardo_ignition_notice = None
 
     with SessionLocal() as db:
         device = db.query(models.Dispositivo).filter_by(
@@ -273,6 +289,128 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
                         (ultima_alerta_sab.observaciones_atencion or "") +
                         f" | Energía restablecida ({bateria_ext_v}V a las {ts_peru.strftime('%H:%M:%S')} Hora Perú)"
                     ).strip(" | ")
+
+            # 4. Modo Resguardo (Parqueo Seguro): Encendido informativo, Movimiento/Remolque con motor apagado y Jammer
+            if bool(getattr(vehiculo, "modo_resguardo", False)):
+                # 4a. Encendido de motor en Modo Resguardo -> Notificación simple (sin sirena estridente)
+                if r.get("ignicion"):
+                    last_ign_notice = RESGUARDO_IGNITION_NOTIFIED_AT.get(vehiculo_id)
+                    if not last_ign_notice or (now_utc - last_ign_notice).total_seconds() >= 180:
+                        RESGUARDO_IGNITION_NOTIFIED_AT[vehiculo_id] = now_utc
+                        resguardo_ignition_notice = {
+                            "vehiculo_id": vehiculo_id,
+                            "placa": vehiculo.placa,
+                            "latitud": alert_lat,
+                            "longitud": alert_lng,
+                            "fecha_hora": ts.isoformat() + "Z",
+                        }
+
+                # 4b. Jamming nativo reportado por Teltonika (AVL ID 249 == 1)
+                is_jamming = bool(r.get("jamming_detectado")) or bool(io_dict.get(249))
+                if is_jamming:
+                    existing_jam = db.query(models.AlertaPanico).filter(
+                        models.AlertaPanico.vehiculo_id == vehiculo_id,
+                        models.AlertaPanico.estado == "pendiente",
+                        models.AlertaPanico.tipo == "jammer",
+                    ).order_by(models.AlertaPanico.fecha_hora.desc()).first()
+                    if not existing_jam:
+                        alerta_jam = models.AlertaPanico(
+                            vehiculo_id=vehiculo_id,
+                            latitud=alert_lat,
+                            longitud=alert_lng,
+                            estado="pendiente",
+                            tipo="jammer",
+                            velocidad=curr_speed,
+                            fecha_hora=ts,
+                            observaciones_atencion="Interferencia RF / posible inhibidor de señal (Jammer) detectado por GPS en Modo Resguardo.",
+                        )
+                        db.add(alerta_jam)
+                        db.flush()
+                        resguardo_alert_info = {
+                            "alerta_id": alerta_jam.id,
+                            "tipo": "jammer",
+                            "latitud": alert_lat,
+                            "longitud": alert_lng,
+                            "detalle": "Interferencia / posible inhibidor de señal (Jammer) detectado.",
+                        }
+                    else:
+                        existing_jam.fecha_hora = ts
+                        resguardo_alert_info = {
+                            "alerta_id": existing_jam.id,
+                            "tipo": "jammer",
+                            "latitud": alert_lat,
+                            "longitud": alert_lng,
+                            "detalle": "Interferencia / posible inhibidor de señal (Jammer) detectado.",
+                        }
+
+                # 4c. Movimiento/remolque con motor apagado (Towing 246 / Movement 240) o salida del radio de parqueo (50m)
+                is_towing = bool(r.get("remolque_towing")) or bool(io_dict.get(246))
+                is_accel_move_off = (not r.get("ignicion")) and (
+                    bool(r.get("movimiento_sensor")) or bool(io_dict.get(240)) or curr_speed >= 3
+                )
+                dist_from_park = 0.0
+                left_parking_zone = False
+                if (
+                    posicion_valida
+                    and vehiculo.resguardo_lat is not None
+                    and vehiculo.resguardo_lng is not None
+                ):
+                    radio_m = float(vehiculo.resguardo_radio_m or 50)
+                    dist_from_park = _haversine_meters(
+                        vehiculo.resguardo_lat,
+                        vehiculo.resguardo_lng,
+                        r["latitude"],
+                        r["longitude"],
+                    )
+                    if dist_from_park > radio_m:
+                        left_parking_zone = True
+
+                if is_towing or is_accel_move_off or left_parking_zone:
+                    motivo = (
+                        f"Vehículo desplazado {int(dist_from_park)}m fuera del punto de parqueo"
+                        if left_parking_zone
+                        else (
+                            "Remolque / inclinación detectada con motor apagado"
+                            if is_towing
+                            else "Movimiento detectado con motor apagado en Modo Resguardo"
+                        )
+                    )
+                    existing_mov = db.query(models.AlertaPanico).filter(
+                        models.AlertaPanico.vehiculo_id == vehiculo_id,
+                        models.AlertaPanico.estado == "pendiente",
+                        models.AlertaPanico.tipo == "movimiento_resguardo",
+                    ).order_by(models.AlertaPanico.fecha_hora.desc()).first()
+                    if not existing_mov:
+                        alerta_mov = models.AlertaPanico(
+                            vehiculo_id=vehiculo_id,
+                            latitud=alert_lat,
+                            longitud=alert_lng,
+                            estado="pendiente",
+                            tipo="movimiento_resguardo",
+                            velocidad=curr_speed,
+                            fecha_hora=ts,
+                            observaciones_atencion=motivo,
+                        )
+                        db.add(alerta_mov)
+                        db.flush()
+                        resguardo_alert_info = {
+                            "alerta_id": alerta_mov.id,
+                            "tipo": "movimiento_resguardo",
+                            "latitud": alert_lat,
+                            "longitud": alert_lng,
+                            "detalle": motivo,
+                        }
+                    else:
+                        existing_mov.latitud = alert_lat
+                        existing_mov.longitud = alert_lng
+                        existing_mov.fecha_hora = ts
+                        resguardo_alert_info = {
+                            "alerta_id": existing_mov.id,
+                            "tipo": "movimiento_resguardo",
+                            "latitud": alert_lat,
+                            "longitud": alert_lng,
+                            "detalle": motivo,
+                        }
                 
         has_pending_sab = db.query(models.AlertaPanico.id).filter(
             models.AlertaPanico.vehiculo_id == vehiculo_id,
@@ -289,6 +427,8 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
             "panic_alert_id": panic_alert_id,
             "speed_alert_info": speed_alert_info,
             "sabotage_alert_info": sabotage_alert_info,
+            "resguardo_alert_info": resguardo_alert_info,
+            "resguardo_ignition_notice": resguardo_ignition_notice,
             "lectura": None,
         }
         if received_lecturas:
@@ -437,6 +577,8 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
                         panic_alert_id = update["panic_alert_id"]
                         speed_alert_info = update["speed_alert_info"]
                         sabotage_alert_info = update["sabotage_alert_info"]
+                        resguardo_alert_info = update.get("resguardo_alert_info")
+                        resguardo_ignition_notice = update.get("resguardo_ignition_notice")
                         broadcast_msg = {
                             "type": "telemetria",
                             "vehiculo_id": vehiculo_id,
@@ -522,6 +664,60 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
                                     f"CORTE DE BATERÍA ({sabotage_alert_info['bateria_ext']}V) en unidad {placa}. ¡Toque para ver ubicación y atender!",
                                     "/monitoreo",
                                     f"copai-sabotage-{vehiculo_id}",
+                                )
+                            )
+
+                        if resguardo_ignition_notice:
+                            # Notificación simple de motor encendido en Modo Resguardo (sin sirena estridente)
+                            await manager.broadcast_flota(
+                                empresa_id,
+                                {
+                                    "type": "resguardo_ignition_notice",
+                                    "vehiculo_id": vehiculo_id,
+                                    "placa": placa,
+                                    "conductor": conductor,
+                                    "latitud": resguardo_ignition_notice["latitud"],
+                                    "longitud": resguardo_ignition_notice["longitud"],
+                                    "fecha_hora": resguardo_ignition_notice["fecha_hora"],
+                                    "message": f"Tu vehículo {placa} fue encendido mientras Modo Resguardo estaba activo.",
+                                },
+                            )
+                            asyncio.create_task(
+                                run_in_thread(
+                                    send_web_push_sync,
+                                    empresa_id,
+                                    f"🔑 Vehículo encendido ({placa})",
+                                    f"Tu unidad {placa} acaba de encender el motor con Modo Resguardo activo. Si fuiste tú, desactiva el escudo.",
+                                    "/monitoreo",
+                                    f"copai-resguardo-ign-{vehiculo_id}",
+                                )
+                            )
+
+                        if resguardo_alert_info:
+                            is_jam = resguardo_alert_info["tipo"] == "jammer"
+                            await manager.broadcast_flota(
+                                empresa_id,
+                                {
+                                    "type": "resguardo_alert",
+                                    "alerta_id": resguardo_alert_info["alerta_id"],
+                                    "vehiculo_id": vehiculo_id,
+                                    "placa": placa,
+                                    "conductor": conductor,
+                                    "latitud": resguardo_alert_info["latitud"],
+                                    "longitud": resguardo_alert_info["longitud"],
+                                    "tipo": resguardo_alert_info["tipo"],
+                                    "fecha_hora": latest_record["timestamp"],
+                                    "message": resguardo_alert_info["detalle"],
+                                },
+                            )
+                            asyncio.create_task(
+                                run_in_thread(
+                                    send_web_push_sync,
+                                    empresa_id,
+                                    f"🟣 {'¡POSIBLE JAMMER DETECTADO!' if is_jam else '¡MOVIMIENTO EN MODO RESGUARDO!'} ({placa})",
+                                    f"{resguardo_alert_info['detalle']} Unidad {placa}. ¡Toque para ver ubicación!",
+                                    "/monitoreo",
+                                    f"copai-resguardo-{vehiculo_id}",
                                 )
                             )
                     

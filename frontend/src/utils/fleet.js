@@ -120,6 +120,40 @@ export function clearVehicleAlertInAllFleetCaches(vehiculoId, { keepSabotaje = f
   } catch {}
 }
 
+/**
+ * Sincroniza el estado de Modo Resguardo (ON/OFF y perímetro) en todos los cachés locales.
+ */
+export function updateVehicleResguardoInAllFleetCaches(vehiculoId, patch = {}) {
+  if (typeof window === 'undefined' || !vehiculoId) return;
+  const targetId = Number(vehiculoId);
+  try {
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (!key || (!key.startsWith('copai_fleet_v3:') && !key.startsWith('copai_dash_veh_'))) continue;
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) continue;
+      let changed = false;
+      const updated = parsed.map((v) => {
+        if (Number(v?.id) !== targetId) return v;
+        changed = true;
+        return {
+          ...v,
+          modo_resguardo: Boolean(patch.modo_resguardo),
+          resguardo_lat: patch.resguardo_lat ?? v.resguardo_lat ?? null,
+          resguardo_lng: patch.resguardo_lng ?? v.resguardo_lng ?? null,
+          resguardo_radio_m: patch.resguardo_radio_m ?? v.resguardo_radio_m ?? 50,
+          resguardo_activado_at: patch.resguardo_activado_at ?? null,
+        };
+      });
+      if (changed) {
+        localStorage.setItem(key, JSON.stringify(updated));
+      }
+    }
+  } catch {}
+}
+
 export function useFleetVehicles(token, empresaId, archived = false) {
   const [vehiculos, setVehiculos] = useState(() => readCachedFleet(empresaId, archived));
   const [loading, setLoading] = useState(() => readCachedFleet(empresaId, archived).length === 0);
@@ -265,9 +299,30 @@ export function useFleetVehicles(token, empresaId, archived = false) {
     };
   }, [refresh, empresaId, archived]);
 
-  // Escuchar resolución de alertas en vivo (desde este u otro dispositivo) para limpiar Sabotaje/Pánico al instante
-  useLiveSync(['alertas'], (detail) => {
-    if (!detail || detail.type !== 'alert_resolved') return;
+  // Escuchar resolución de alertas y cambios de Modo Resguardo en vivo
+  useLiveSync(['alertas', 'vehiculos'], (detail) => {
+    if (!detail) return;
+    if (detail.type === 'resguardo_updated' && detail.vehiculo_id) {
+      const targetVehId = Number(detail.vehiculo_id);
+      updateVehicleResguardoInAllFleetCaches(targetVehId, detail);
+      setVehiculos((current) => {
+        const next = current.map((v) => {
+          if (Number(v.id) !== targetVehId) return v;
+          return {
+            ...v,
+            modo_resguardo: Boolean(detail.modo_resguardo),
+            resguardo_lat: detail.resguardo_lat ?? v.resguardo_lat ?? null,
+            resguardo_lng: detail.resguardo_lng ?? v.resguardo_lng ?? null,
+            resguardo_radio_m: detail.resguardo_radio_m ?? v.resguardo_radio_m ?? 50,
+            resguardo_activado_at: detail.resguardo_activado_at ?? null,
+          };
+        });
+        writeCachedFleet(empresaId, archived, next);
+        return next;
+      });
+      return;
+    }
+    if (detail.type !== 'alert_resolved') return;
     const targetVehId = Number(detail.vehiculo_id);
     if (!targetVehId) return;
     const keepSabotaje = Boolean(detail.has_pending_sabotaje);

@@ -50,6 +50,9 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
 
   const isSpeed = alertData?.tipo === 'exceso_velocidad';
   const isSabotage = alertData?.tipo === 'sabotaje';
+  const isJammer = alertData?.tipo === 'jammer';
+  const isResguardoMove = alertData?.tipo === 'movimiento_resguardo';
+  const isResguardo = isJammer || isResguardoMove;
   const velocidad = alertData?.velocidad || alertData?.data?.velocidad;
   const limite = alertData?.limite || alertData?.limite_velocidad || 90;
   const batExt = alertData?.bateria_ext !== undefined ? alertData.bateria_ext : 0.0;
@@ -77,6 +80,10 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
           ? 'Sabotaje verificado desde el aplicativo'
           : isSpeed
           ? 'Exceso de velocidad verificado desde el aplicativo'
+          : isJammer
+          ? 'Alerta de posible Jammer verificada desde el aplicativo'
+          : isResguardoMove
+          ? 'Movimiento en Modo Resguardo verificado desde el aplicativo'
           : 'Alerta SOS verificada desde el aplicativo');
 
       await axios.put(
@@ -106,6 +113,8 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
     ? 'bg-orange-600 text-white'
     : isSpeed
     ? 'bg-yellow-400 text-slate-950'
+    : isResguardo
+    ? 'bg-indigo-600 text-white'
     : 'bg-red-600 text-white';
   const headerSubText = isSpeed ? 'text-slate-900/80' : 'text-white/90';
   const headerIconBg = isSpeed ? 'bg-slate-950/12 text-slate-950' : 'bg-white/20 text-white';
@@ -114,6 +123,8 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
     ? 'border-orange-500 animate-pulse-border-orange'
     : isSpeed
     ? 'border-yellow-400 animate-pulse-border-yellow'
+    : isResguardo
+    ? 'border-indigo-500 animate-pulse-border-indigo'
     : 'border-red-600 animate-pulse-border';
 
   return (
@@ -146,6 +157,10 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
                   ? '¡ALERTA DE SABOTAJE / BATERÍA!'
                   : isSpeed
                   ? '¡EXCESO DE VELOCIDAD!'
+                  : isJammer
+                  ? '¡POSIBLE JAMMER / SIN SEÑAL!'
+                  : isResguardoMove
+                  ? '¡MOVIMIENTO EN RESGUARDO!'
                   : '¡BOTÓN DE PÁNICO SOS!'}
               </h2>
               <p className={`text-[11px] leading-tight truncate mt-0.5 ${headerSubText}`}>
@@ -153,6 +168,10 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
                   ? 'Corte de energía principal detectado'
                   : isSpeed
                   ? 'Superó el límite de velocidad'
+                  : isJammer
+                  ? 'Interferencia o corte súbito de señal GPS'
+                  : isResguardoMove
+                  ? (alertData.message || 'Movimiento o remolque detectado')
                   : 'Emergencia activada en tiempo real'}
               </p>
             </div>
@@ -296,6 +315,11 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
                   <option value="atendida">Atendida / Conductor Notificado</option>
                   <option value="falsa_alarma">Falsa Alarma / Revisión GPS</option>
                 </>
+              ) : isResguardo ? (
+                <>
+                  <option value="atendida">Atendida / Vehículo Verificado</option>
+                  <option value="falsa_alarma">Falsa Alarma / Uso Autorizado</option>
+                </>
               ) : (
                 <>
                   <option value="atendida">Atendida / Emergencia Verificada</option>
@@ -329,6 +353,8 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
                     ? 'bg-orange-600 hover:bg-orange-700 text-white'
                     : isSpeed
                     ? 'bg-yellow-400 hover:bg-yellow-500 text-slate-950'
+                    : isResguardo
+                    ? 'bg-indigo-600 hover:bg-indigo-700 text-white'
                     : 'bg-red-600 hover:bg-red-700 text-white'
                 } font-bold py-2 px-3 rounded-xl text-xs sm:text-sm transition-colors shadow-md flex justify-center items-center cursor-pointer`}
               >
@@ -354,6 +380,10 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
           0%, 100% { border-color: #facc15; box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.65); }
           50% { border-color: #fef08a; box-shadow: 0 0 0 10px rgba(250, 204, 21, 0); }
         }
+        @keyframes pulse-border-indigo {
+          0%, 100% { border-color: #4f46e5; box-shadow: 0 0 0 0 rgba(79, 70, 229, 0.65); }
+          50% { border-color: #a5b4fc; box-shadow: 0 0 0 10px rgba(79, 70, 229, 0); }
+        }
         .animate-pulse-border {
           animation: pulse-border 2s infinite;
         }
@@ -362,6 +392,9 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
         }
         .animate-pulse-border-yellow {
           animation: pulse-border-yellow 2s infinite;
+        }
+        .animate-pulse-border-indigo {
+          animation: pulse-border-indigo 2s infinite;
         }
       `
         }}

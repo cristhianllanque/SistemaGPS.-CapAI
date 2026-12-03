@@ -14,7 +14,7 @@ import { usePWA } from '../pwa/usePWA';
 import InstallPwaModal from '../pwa/InstallPwaModal';
 import MobileBottomNav from './MobileBottomNav';
 import { emitLiveSync, readFlotaMessage, useLiveSync } from '../utils/liveSync';
-import { clearVehicleAlertInAllFleetCaches } from '../utils/fleet';
+import { clearVehicleAlertInAllFleetCaches, updateVehicleResguardoInAllFleetCaches } from '../utils/fleet';
 import {
   getNotificationPermissionState,
   subscribeUserToPush,
@@ -111,10 +111,21 @@ export default function Layout() {
   const [activeAlert, setActiveAlert] = useState(null);
   const [trackingAlert, setTrackingAlert] = useState(null);
   const [trackingMuted, setTrackingMuted] = useState(false);
+  const [ignitionNotice, setIgnitionNotice] = useState(null);
   const dismissedAlertIdsRef = React.useRef(new Set());
   const notifiedAlertKeysRef = React.useRef(new Set());
   const [pushPermission, setPushPermission] = useState(() => getNotificationPermissionState());
   const [pushToast, setPushToast] = useState('');
+
+  useEffect(() => {
+    const onToast = (evt) => {
+      if (!evt?.detail) return;
+      setPushToast(String(evt.detail));
+      setTimeout(() => setPushToast(''), 3200);
+    };
+    window.addEventListener('copai:toast', onToast);
+    return () => window.removeEventListener('copai:toast', onToast);
+  }, []);
 
   // Verificar si hay alertas críticas pendientes (en primer y segundo plano, incluso con celular en el bolsillo o en otra App)
   const checkPendingAlertsModal = useCallback(async (forceReopen = false) => {
@@ -198,28 +209,41 @@ export default function Layout() {
         } else {
           siren.playSpeedBeep();
         }
+        const isSab = critical.tipo === 'sabotaje';
+        const isSpd = critical.tipo === 'exceso_velocidad';
+        const isJam = critical.tipo === 'jammer';
+        const isMov = critical.tipo === 'movimiento_resguardo';
         if (
           isNewDetection &&
           (checkIsNativeApp() || (typeof document !== 'undefined' && document.visibilityState !== 'visible'))
         ) {
-          const title =
-            critical.tipo === 'sabotaje'
-              ? `🛡️ ¡SABOTAJE DE BATERÍA! (${critical.placa || 'UNIDAD'})`
-              : critical.tipo === 'exceso_velocidad'
-              ? `⚡ ¡EXCESO DE VELOCIDAD! (${critical.placa || 'UNIDAD'})`
-              : `🚨 ¡BOTÓN DE PÁNICO! (${critical.placa || 'UNIDAD'})`;
-          const body =
-            critical.tipo === 'sabotaje'
-              ? `Corte de batería principal detectado (${critical.bateria_ext ?? 0}V).`
-              : critical.tipo === 'exceso_velocidad'
-              ? `Circula a ${critical.velocidad || 0} km/h (Límite: ${critical.limite || 90} km/h).`
-              : `Emergencia SOS activada en unidad ${critical.placa || ''}.`;
-          const unifiedTag =
-            critical.tipo === 'sabotaje'
-              ? `copai-sabotage-${critical.vehiculo_id}`
-              : critical.tipo === 'exceso_velocidad'
-              ? `copai-speed-${critical.vehiculo_id}`
-              : `copai-panic-${critical.vehiculo_id}`;
+          const title = isSab
+            ? `🟠 ¡SABOTAJE DE BATERÍA! (${critical.placa || 'UNIDAD'})`
+            : isSpd
+            ? `🟡 ¡EXCESO DE VELOCIDAD! (${critical.placa || 'UNIDAD'})`
+            : isJam
+            ? `🟣 ¡POSIBLE JAMMER / SIN SEÑAL! (${critical.placa || 'UNIDAD'})`
+            : isMov
+            ? `🟣 ¡MOVIMIENTO EN MODO RESGUARDO! (${critical.placa || 'UNIDAD'})`
+            : `🔴 ¡BOTÓN DE PÁNICO! (${critical.placa || 'UNIDAD'})`;
+          const body = isSab
+            ? `Corte de batería principal detectado (${critical.bateria_ext ?? 0}V).`
+            : isSpd
+            ? `Circula a ${critical.velocidad || 0} km/h (Límite: ${critical.limite || 90} km/h).`
+            : isJam
+            ? `Pérdida súbita de señal o interferencia RF en Modo Resguardo.`
+            : isMov
+            ? `Movimiento o remolque detectado en Modo Resguardo.`
+            : `Emergencia SOS activada en unidad ${critical.placa || ''}.`;
+          const unifiedTag = isSab
+            ? `copai-sabotage-${critical.vehiculo_id}`
+            : isSpd
+            ? `copai-speed-${critical.vehiculo_id}`
+            : isJam
+            ? `copai-jammer-${critical.vehiculo_id}`
+            : isMov
+            ? `copai-resguardo-${critical.vehiculo_id}`
+            : `copai-panic-${critical.vehiculo_id}`;
           showSystemNotification(title, body, unifiedTag);
         }
       }
@@ -551,6 +575,56 @@ export default function Layout() {
         fecha_hora: lastJsonMessage.fecha_hora || new Date().toISOString()
       });
       emitLiveSync({ type: 'entity_updated', entity: 'alertas', empresa_id: lastJsonMessage.empresa_id });
+    } else if (lastJsonMessage.type === 'resguardo_updated') {
+      if (lastJsonMessage.vehiculo_id) {
+        updateVehicleResguardoInAllFleetCaches(lastJsonMessage.vehiculo_id, lastJsonMessage);
+      }
+      emitLiveSync(lastJsonMessage);
+    } else if (lastJsonMessage.type === 'resguardo_ignition_notice') {
+      // Notificación simple e informativa (sin sirena estridente): el usuario puede desactivar el escudo en 1 toque
+      if (bellEnabled) {
+        try { if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate([180, 90, 180]); } catch {}
+        if (checkIsNativeApp() || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) {
+          showSystemNotification(
+            `🔑 Vehículo encendido (${lastJsonMessage.placa || 'Unidad'})`,
+            `Tu vehículo fue encendido mientras Modo Resguardo estaba activo.`,
+            `copai-resguardo-ign-${lastJsonMessage.vehiculo_id}`
+          );
+        }
+      }
+      setIgnitionNotice({
+        vehiculo_id: lastJsonMessage.vehiculo_id,
+        placa: lastJsonMessage.placa,
+        fecha_hora: lastJsonMessage.fecha_hora || new Date().toISOString()
+      });
+    } else if (lastJsonMessage.type === 'resguardo_alert') {
+      dismissedAlertIdsRef.current.delete(Number(lastJsonMessage.alerta_id));
+      const isJam = lastJsonMessage.tipo === 'jammer';
+      if (bellEnabled) {
+        siren.start();
+        try { if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate([600, 140, 600, 140, 850]); } catch {}
+        if (checkIsNativeApp() || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) {
+          showSystemNotification(
+            isJam
+              ? `🟣 ¡POSIBLE JAMMER / SIN SEÑAL! (${lastJsonMessage.placa || 'UNIDAD'})`
+              : `🟣 ¡MOVIMIENTO EN MODO RESGUARDO! (${lastJsonMessage.placa || 'UNIDAD'})`,
+            lastJsonMessage.message || 'Evento crítico detectado en Modo Resguardo.',
+            `copai-resguardo-${lastJsonMessage.vehiculo_id}`
+          );
+        }
+      }
+      setActiveAlert({
+        id: lastJsonMessage.alerta_id,
+        vehiculo_id: lastJsonMessage.vehiculo_id,
+        placa: lastJsonMessage.placa,
+        conductor_nombre: lastJsonMessage.conductor,
+        latitud: lastJsonMessage.latitud,
+        longitud: lastJsonMessage.longitud,
+        tipo: lastJsonMessage.tipo || 'movimiento_resguardo',
+        message: lastJsonMessage.message,
+        fecha_hora: lastJsonMessage.fecha_hora || new Date().toISOString()
+      });
+      emitLiveSync({ type: 'entity_updated', entity: 'alertas', empresa_id: lastJsonMessage.empresa_id });
     } else if (lastJsonMessage.type === 'alert_resolved') {
       if (lastJsonMessage.alerta_id) {
         dismissedAlertIdsRef.current.add(Number(lastJsonMessage.alerta_id));
@@ -710,6 +784,55 @@ export default function Layout() {
       {pushToast && (
         <div className="fixed top-14 md:top-4 left-1/2 -translate-x-1/2 z-[150] bg-slate-900/95 text-white border border-slate-700 px-3.5 py-1.5 rounded-full shadow-xl text-[11px] font-semibold flex items-center gap-2 max-w-[88vw] text-center animate-in fade-in">
           <span className="truncate">{pushToast}</span>
+        </div>
+      )}
+
+      {/* Aviso Simple (sin sirena) cuando el vehículo es encendido en Modo Resguardo */}
+      {ignitionNotice && (
+        <div className="fixed top-16 md:top-5 left-1/2 -translate-x-1/2 z-[160] bg-slate-900/95 text-white border border-indigo-400/60 px-3.5 py-2.5 rounded-2xl shadow-2xl flex items-center gap-3 max-w-[92vw] sm:max-w-md animate-in fade-in">
+          <div className="w-8 h-8 rounded-xl bg-indigo-500/25 text-indigo-300 flex items-center justify-center flex-shrink-0">
+            <Shield size={16} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-extrabold leading-tight truncate">
+              🔑 {ignitionNotice.placa} fue encendido
+            </p>
+            <p className="text-[11px] text-slate-300 leading-tight mt-0.5">
+              Modo Resguardo está activo. ¿Fuiste tú?
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5 flex-shrink-0">
+            <button
+              type="button"
+              onClick={async () => {
+                const vId = ignitionNotice.vehiculo_id;
+                const placa = ignitionNotice.placa;
+                setIgnitionNotice(null);
+                try {
+                  const activeTok = localStorage.getItem('token');
+                  await axios.put(
+                    `${API_BASE_URL}/api/vehiculos/${vId}/resguardo`,
+                    { activo: false },
+                    { headers: { Authorization: `Bearer ${activeTok}` }, timeout: 6000 }
+                  );
+                  updateVehicleResguardoInAllFleetCaches(vId, { modo_resguardo: false });
+                  emitLiveSync({ type: 'resguardo_updated', entity: 'vehiculos', vehiculo_id: vId, modo_resguardo: false });
+                  setPushToast(`🔓 Modo Resguardo desactivado (${placa})`);
+                  setTimeout(() => setPushToast(''), 3000);
+                } catch {}
+              }}
+              className="px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-extrabold cursor-pointer active:scale-95"
+            >
+              Desactivar
+            </button>
+            <button
+              type="button"
+              onClick={() => setIgnitionNotice(null)}
+              className="px-2 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-slate-200 text-[11px] font-bold cursor-pointer"
+            >
+              OK
+            </button>
+          </div>
         </div>
       )}
 
@@ -879,17 +1002,24 @@ export default function Layout() {
           <div className="flex items-center gap-1.5 flex-shrink-0">
             {(activeAlert || trackingAlert) && (() => {
               const liveA = activeAlert || trackingAlert;
+              const isResg = liveA?.tipo === 'movimiento_resguardo' || liveA?.tipo === 'jammer';
               const chipCls =
                 liveA?.tipo === 'sabotaje'
                   ? 'bg-orange-600 text-white'
                   : liveA?.tipo === 'exceso_velocidad'
                   ? 'bg-yellow-400 text-slate-950'
+                  : isResg
+                  ? 'bg-indigo-600 text-white'
                   : 'bg-red-600 text-white';
               const chipLabel =
                 liveA?.tipo === 'sabotaje'
                   ? 'Sabotaje'
                   : liveA?.tipo === 'exceso_velocidad'
                   ? 'Velocidad'
+                  : liveA?.tipo === 'jammer'
+                  ? 'Jammer'
+                  : liveA?.tipo === 'movimiento_resguardo'
+                  ? 'Resguardo'
                   : '¡SOS!';
               return (
                 <button
@@ -961,10 +1091,14 @@ export default function Layout() {
         {trackingAlert && !activeAlert && (() => {
           const isTrackSabotage = trackingAlert.tipo === 'sabotaje';
           const isTrackSpeed = trackingAlert.tipo === 'exceso_velocidad';
+          const isTrackJammer = trackingAlert.tipo === 'jammer';
+          const isTrackMov = trackingAlert.tipo === 'movimiento_resguardo';
           const barColors = isTrackSabotage
             ? 'bg-orange-600 text-white'
             : isTrackSpeed
             ? 'bg-yellow-400 text-slate-950'
+            : (isTrackJammer || isTrackMov)
+            ? 'bg-indigo-600 text-white'
             : 'bg-red-600 text-white';
           const subTextCls = isTrackSpeed ? 'text-slate-900/80' : 'text-white/85';
           const dotCls = isTrackSpeed ? 'bg-slate-950' : 'bg-white';
@@ -988,6 +1122,10 @@ export default function Layout() {
                       ? 'Sabotaje'
                       : isTrackSpeed
                       ? `Velocidad (${trackingAlert.velocidad || 0} km/h)`
+                      : isTrackJammer
+                      ? 'Posible Jammer'
+                      : isTrackMov
+                      ? 'Movimiento en Resguardo'
                       : 'Botón de Pánico SOS'}
                   </p>
                   <p className={`text-[10px] truncate leading-tight ${subTextCls}`}>

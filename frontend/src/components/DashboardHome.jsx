@@ -14,6 +14,7 @@ import {
   formatearFechaLatam,
   obtenerEtiquetaPlan
 } from './SuscripcionControl';
+import ResguardoButton from './ResguardoButton';
 
 export default function DashboardHome() {
   const navigate = useNavigate();
@@ -235,15 +236,26 @@ export default function DashboardHome() {
                         {[vItem.marca, vItem.modelo, vItem.color].filter(Boolean).join(' • ') || 'Unidad con GPS Teltonika Activo'}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => navigate(`/monitoreo?vehiculo=${vItem.id}`)}
-                      className="px-3.5 py-2.5 rounded-xl text-white text-xs font-extrabold shadow-sm active:scale-95 transition-all cursor-pointer flex items-center gap-1.5 flex-shrink-0"
-                      style={{ backgroundColor: primaryColor }}
-                    >
-                      <Map size={15} />
-                      <span>Ver Mapa</span>
-                    </button>
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                      <ResguardoButton
+                        vehiculo={vItem}
+                        size="md"
+                        onToggled={(patch) => {
+                          setMisVehiculos((prev) =>
+                            prev.map((item) => (item.id === vItem.id ? { ...item, ...patch } : item))
+                          );
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/monitoreo?vehiculo=${vItem.id}`)}
+                        className="px-3.5 py-2.5 rounded-xl text-white text-xs font-extrabold shadow-sm active:scale-95 transition-all cursor-pointer flex items-center gap-1.5 flex-shrink-0"
+                        style={{ backgroundColor: primaryColor }}
+                      >
+                        <Map size={15} />
+                        <span>Ver Mapa</span>
+                      </button>
+                    </div>
                   </div>
 
                   {/* Telemetría Rápida */}

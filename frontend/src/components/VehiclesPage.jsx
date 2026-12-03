@@ -12,6 +12,7 @@ import { readFlotaMessage, useLiveSync } from '../utils/liveSync';
 import { hasValidPosition, useFleetVehicles, vehicleConnectionLabel } from '../utils/fleet';
 import { useVehicleAddresses } from '../utils/reverseGeocode';
 import { parseServerUTC } from '../utils/peruTime';
+import ResguardoButton from './ResguardoButton';
 
 const TIPOS = ['minivan', 'bus', 'camioneta', 'sedan', 'otro'];
 
@@ -667,6 +668,8 @@ export default function VehiclesPage() {
                                 </span>
 
                                 <div className="flex items-center gap-1.5 flex-wrap" onClick={(e) => e.stopPropagation()}>
+                                  <ResguardoButton vehiculo={v} size="sm" />
+
                                   <button
                                     type="button"
                                     onClick={() => navigate(`/monitoreo?vehiculo=${v.id}`)}

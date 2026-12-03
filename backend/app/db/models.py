@@ -112,6 +112,11 @@ class Vehiculo(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
     baja_individual_at = Column(DateTime, nullable=True)
+    modo_resguardo = Column(Boolean, default=False)
+    resguardo_lat = Column(Float, nullable=True)
+    resguardo_lng = Column(Float, nullable=True)
+    resguardo_radio_m = Column(Integer, default=50)
+    resguardo_activado_at = Column(DateTime, nullable=True)
 
     empresa = relationship("Empresa", back_populates="vehiculos")
     dispositivo = relationship("Dispositivo", back_populates="vehiculo")
