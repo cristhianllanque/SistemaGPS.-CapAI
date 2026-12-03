@@ -660,14 +660,14 @@ export default function LiveMap({
             onMapReady={(m) => { mapInstanceRef.current = m; }}
           />
 
-        {/* PERÍMETRO VISUAL DE MODO RESGUARDO (Halo azul de 50m alrededor de cada unidad protegida) */}
+        {/* PERÍMETRO VISUAL DE MODO RESGUARDO (Halo índigo de 20m alrededor de cada unidad protegida) */}
         {vehiculos
           .filter((v) => v?.modo_resguardo && v.resguardo_lat != null && v.resguardo_lng != null)
           .map((v) => (
             <Circle
               key={`resguardo-zone-${v.id}`}
               center={[v.resguardo_lat, v.resguardo_lng]}
-              radius={v.resguardo_radio_m || 50}
+              radius={v.resguardo_radio_m || 20}
               pathOptions={{
                 color: '#4f46e5',
                 fillColor: '#6366f1',

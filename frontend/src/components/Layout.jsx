@@ -281,10 +281,13 @@ export default function Layout() {
 
       const bellEnabled = getNotificationPermissionState() === 'granted';
       if ((isNewDetection || forceReopen) && bellEnabled) {
-        if (critical.tipo !== 'exceso_velocidad') {
-          siren.start();
-        } else {
+        const isResg = critical.tipo === 'movimiento_resguardo' || critical.tipo === 'jammer';
+        if (critical.tipo === 'exceso_velocidad') {
           siren.playSpeedBeep();
+        } else if (isResg) {
+          siren.startResguardoAlert();
+        } else {
+          siren.start();
         }
         const isSab = critical.tipo === 'sabotaje';
         const isSpd = critical.tipo === 'exceso_velocidad';
@@ -342,30 +345,93 @@ export default function Layout() {
     if (!trackingAlert || activeAlert || trackingMuted) return;
     if (getNotificationPermissionState() !== 'granted') return;
     const reminderId = setInterval(() => {
-      siren.playSpeedBeep();
+      if (trackingAlert?.tipo === 'movimiento_resguardo' || trackingAlert?.tipo === 'jammer') {
+        siren.playResguardoNotice();
+      } else {
+        siren.playSpeedBeep();
+      }
     }, 12000);
     return () => clearInterval(reminderId);
   }, [trackingAlert, activeAlert, trackingMuted]);
+
+  // Si el usuario tocó la notificación Push "🔑 Vehículo encendido (?resguardo_ign=...)", abrir la tarjeta interactiva ¿Fuiste tú?
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(location.search || '');
+      const ignVehId = params.get('resguardo_ign');
+      if (ignVehId) {
+        const placaParam = params.get('placa') || 'Tu vehículo';
+        setIgnitionNotice({
+          vehiculo_id: Number(ignVehId),
+          placa: placaParam,
+          fecha_hora: new Date().toISOString()
+        });
+        if (getNotificationPermissionState() === 'granted') {
+          siren.playResguardoNotice();
+        }
+        // Limpiar el parámetro de la URL sin perder la tarjeta en pantalla
+        navigate(location.pathname || '/monitoreo', { replace: true });
+      }
+    } catch {}
+  }, [location.search, location.pathname, navigate]);
 
   // Escuchar eventos Push del Service Worker (tanto al recibir push en el bolsillo como al tocar la notificación)
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
     const onSwMessage = (event) => {
       if (event.data?.type === 'COPAI_NOTIFICATION_CLICK') {
+        const clickUrl = String(event.data?.url || '');
+        const clickTag = String(event.data?.tag || '');
+        if (clickUrl.includes('resguardo_ign=') || clickTag.includes('copai-resguardo-ign')) {
+          try {
+            const parsedUrl = new URL(clickUrl, window.location.origin);
+            const vId = Number(parsedUrl.searchParams.get('resguardo_ign') || 0);
+            const pl = parsedUrl.searchParams.get('placa') || 'Tu vehículo';
+            if (vId) {
+              setIgnitionNotice({ vehiculo_id: vId, placa: pl, fecha_hora: new Date().toISOString() });
+            }
+          } catch {}
+          if (getNotificationPermissionState() === 'granted') {
+            siren.playResguardoNotice();
+          }
+          return;
+        }
         dismissedAlertIdsRef.current.clear();
         if (getNotificationPermissionState() === 'granted') {
-          siren.start();
-        }
-        checkPendingAlertsModal(true);
-      } else if (event.data?.type === 'COPAI_PUSH_RECEIVED') {
-        if (event.data?.tag === 'copai-test-alert') return;
-        if (getNotificationPermissionState() === 'granted') {
-          if (String(event.data?.tag || '').includes('speed')) {
+          if (clickTag.includes('copai-resguardo') || clickTag.includes('copai-jammer') || clickUrl.includes('resguardo_alert')) {
+            siren.startResguardoAlert();
+          } else if (clickTag.includes('speed')) {
             siren.playSpeedBeep();
           } else {
             siren.start();
           }
-          checkPendingAlertsModal(false);
+        }
+        checkPendingAlertsModal(true);
+      } else if (event.data?.type === 'COPAI_PUSH_RECEIVED') {
+        const pushTag = String(event.data?.tag || '');
+        const pushUrl = String(event.data?.url || '');
+        if (pushTag === 'copai-test-alert') return;
+        if (getNotificationPermissionState() === 'granted') {
+          if (pushTag.includes('copai-resguardo-ign') || pushUrl.includes('resguardo_ign=')) {
+            siren.playResguardoNotice();
+            try {
+              const parsedUrl = new URL(pushUrl, window.location.origin);
+              const vId = Number(parsedUrl.searchParams.get('resguardo_ign') || 0);
+              const pl = parsedUrl.searchParams.get('placa') || 'Tu vehículo';
+              if (vId) {
+                setIgnitionNotice({ vehiculo_id: vId, placa: pl, fecha_hora: new Date().toISOString() });
+              }
+            } catch {}
+          } else if (pushTag.includes('copai-resguardo') || pushTag.includes('copai-jammer')) {
+            siren.startResguardoAlert();
+            checkPendingAlertsModal(false);
+          } else if (pushTag.includes('speed')) {
+            siren.playSpeedBeep();
+            checkPendingAlertsModal(false);
+          } else {
+            siren.start();
+            checkPendingAlertsModal(false);
+          }
         }
       }
     };
@@ -526,9 +592,9 @@ export default function Layout() {
     onMessage: (event) => {
       const message = readFlotaMessage(event);
       if (!message) return;
-      const isAuthorizedMsg =
-        usuario?.rol === 'superadmin' ||
-        (empresa?.id && Number(message.empresa_id) === Number(empresa.id));
+      const isAuthorizedMsg = message.target_user_id != null
+        ? Number(message.target_user_id) === Number(usuario?.id)
+        : (usuario?.rol === 'superadmin' || (empresa?.id && Number(message.empresa_id) === Number(empresa.id)));
       if (!isAuthorizedMsg) return;
 
       // Procesar alert_resolved directamente en onMessage para que nunca se pierda si llega otra trama en el mismo instante
@@ -571,9 +637,12 @@ export default function Layout() {
   useEffect(() => {
     if (!lastJsonMessage) return;
 
-    // Aislamiento Multi-empresa (estricto): usuarios que no son superadmin SOLO procesan
-    // eventos cuyo empresa_id coincide exactamente con su propia empresa.
-    if (usuario?.rol !== 'superadmin') {
+    // Aislamiento estricto por usuario (para eventos privados de Modo Resguardo) y por empresa (para eventos de flota)
+    if (lastJsonMessage.target_user_id != null) {
+      if (Number(lastJsonMessage.target_user_id) !== Number(usuario?.id)) {
+        return;
+      }
+    } else if (usuario?.rol !== 'superadmin') {
       if (!lastJsonMessage.empresa_id || !empresa?.id || Number(lastJsonMessage.empresa_id) !== Number(empresa.id)) {
         return;
       }
@@ -668,13 +737,13 @@ export default function Layout() {
       }
       emitLiveSync(lastJsonMessage);
     } else if (lastJsonMessage.type === 'resguardo_ignition_notice') {
-      // Notificación simple e informativa (sin sirena estridente): el usuario puede desactivar el escudo en 1 toque
+      // Aviso suave con campanilla amable (sin sirena estridente): el usuario elige "¿Fuiste tú?"
       if (bellEnabled) {
-        try { if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate([180, 90, 180]); } catch {}
+        siren.playResguardoNotice();
         if (checkIsNativeApp() || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) {
           showSystemNotification(
             `🔑 Vehículo encendido (${lastJsonMessage.placa || 'Unidad'})`,
-            `Tu vehículo fue encendido mientras Modo Resguardo estaba activo.`,
+            `Tu vehículo fue encendido con Modo Resguardo activo. Toca para confirmar si fuiste tú.`,
             `copai-resguardo-ign-${lastJsonMessage.vehiculo_id}`
           );
         }
@@ -688,8 +757,7 @@ export default function Layout() {
       dismissedAlertIdsRef.current.delete(Number(lastJsonMessage.alerta_id));
       const isJam = lastJsonMessage.tipo === 'jammer';
       if (bellEnabled) {
-        siren.start();
-        try { if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate([600, 140, 600, 140, 850]); } catch {}
+        siren.startResguardoAlert();
         if (checkIsNativeApp() || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) {
           showSystemNotification(
             isJam
@@ -786,6 +854,8 @@ export default function Layout() {
       setTrackingMuted(false);
       if (trackingAlert?.tipo === 'exceso_velocidad') {
         siren.playSpeedBeep();
+      } else if (trackingAlert?.tipo === 'movimiento_resguardo' || trackingAlert?.tipo === 'jammer') {
+        siren.startResguardoAlert();
       } else {
         siren.start();
       }
@@ -852,26 +922,29 @@ export default function Layout() {
         </div>
       )}
 
-      {/* Aviso Simple (sin sirena) cuando el vehículo es encendido en Modo Resguardo (en PC esquina superior derecha, cero choque con Límite o Siguiendo) */}
+      {/* Aviso Interactivo de Modo Resguardo (campanilla suave) cuando el vehículo es encendido: "¿Fuiste tú?" */}
       {ignitionNotice && (
-        <div className="fixed top-16 md:top-4 left-1/2 -translate-x-1/2 md:left-auto md:translate-x-0 md:right-5 z-[160] bg-slate-900/95 text-white border border-indigo-400/60 px-3.5 py-2.5 rounded-2xl shadow-2xl flex items-center gap-3 max-w-[92vw] sm:max-w-md animate-in fade-in">
-          <div className="w-8 h-8 rounded-xl bg-indigo-500/25 text-indigo-300 flex items-center justify-center flex-shrink-0">
-            <Shield size={16} />
+        <div className="fixed top-16 md:top-4 left-1/2 -translate-x-1/2 md:left-auto md:translate-x-0 md:right-5 z-[160] bg-slate-900/95 backdrop-blur-md text-white border border-indigo-400/70 p-3.5 rounded-2xl shadow-2xl w-[92vw] max-w-sm animate-in fade-in">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-indigo-500/25 text-indigo-300 flex items-center justify-center flex-shrink-0 border border-indigo-400/30">
+              <Shield size={20} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-extrabold leading-tight truncate">
+                🔑 {ignitionNotice.placa} fue encendido
+              </p>
+              <p className="text-xs text-slate-300 leading-snug mt-0.5">
+                Tu Modo Resguardo está activo. ¿Fuiste tú quien encendió el vehículo?
+              </p>
+            </div>
           </div>
-          <div className="min-w-0 flex-1">
-            <p className="text-xs font-extrabold leading-tight truncate">
-              🔑 {ignitionNotice.placa} fue encendido
-            </p>
-            <p className="text-[11px] text-slate-300 leading-tight mt-0.5">
-              Modo Resguardo está activo. ¿Fuiste tú?
-            </p>
-          </div>
-          <div className="flex items-center gap-1.5 flex-shrink-0">
+          <div className="grid grid-cols-2 gap-2 mt-3">
             <button
               type="button"
               onClick={async () => {
                 const vId = ignitionNotice.vehiculo_id;
                 const placa = ignitionNotice.placa;
+                siren.stop();
                 setIgnitionNotice(null);
                 try {
                   const activeTok = localStorage.getItem('token');
@@ -882,20 +955,28 @@ export default function Layout() {
                   );
                   updateVehicleResguardoInAllFleetCaches(vId, { modo_resguardo: false });
                   emitLiveSync({ type: 'resguardo_updated', entity: 'vehiculos', vehiculo_id: vId, modo_resguardo: false });
-                  setPushToast(`🔓 Modo Resguardo desactivado (${placa})`);
-                  setTimeout(() => setPushToast(''), 3000);
+                  setPushToast(`🔓 Sí fui yo · Modo Resguardo desactivado (${placa})`);
+                  setTimeout(() => setPushToast(''), 3500);
                 } catch {}
               }}
-              className="px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-extrabold cursor-pointer active:scale-95"
+              className="py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold cursor-pointer active:scale-95 shadow-sm"
             >
-              Desactivar
+              ✅ Sí, fui yo
             </button>
             <button
               type="button"
-              onClick={() => setIgnitionNotice(null)}
-              className="px-2 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-slate-200 text-[11px] font-bold cursor-pointer"
+              onClick={() => {
+                const vId = ignitionNotice.vehiculo_id;
+                const placa = ignitionNotice.placa;
+                siren.stop();
+                setIgnitionNotice(null);
+                navigate('/monitoreo', { state: { focusVehiculoId: vId, forceFollow: true } });
+                setPushToast(`🛡️ ¡Alerta! Modo Resguardo sigue activo vigilando ${placa}`);
+                setTimeout(() => setPushToast(''), 4500);
+              }}
+              className="py-2 px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold cursor-pointer active:scale-95 shadow-sm"
             >
-              OK
+              🚨 No fui yo
             </button>
           </div>
         </div>

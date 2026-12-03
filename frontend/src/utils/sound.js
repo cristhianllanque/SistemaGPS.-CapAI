@@ -74,6 +74,8 @@ class EmergencySiren {
 
     this.sirenAudioEl = null;
     this.speedAudioEl = null;
+    this.resguardoAudioEl = null;
+    this.resguardoNoticeAudioEl = null;
     this.keepAliveAudioEl = null;
     this.audioElementsInitialized = false;
 
@@ -133,6 +135,46 @@ class EmergencySiren {
         this.speedAudioEl = new Audio(speedUri);
         this.speedAudioEl.loop = false;
         this.speedAudioEl.volume = 1.0;
+      }
+
+      // 4. Alerta Modo Resguardo (tono radar suave y armónico, distinto y menos estridente que la sirena SOS)
+      let resgPhase = 0;
+      const resguardoUri = createPcmWavDataUri(sampleRate, 1.4, (t) => {
+        const inTone1 = t >= 0.0 && t < 0.28;
+        const inTone2 = t >= 0.34 && t < 0.68;
+        if (!inTone1 && !inTone2) return 0;
+        const localT = inTone1 ? t : (t - 0.34);
+        const dur = inTone1 ? 0.28 : 0.34;
+        const env = Math.sin(Math.PI * Math.min(1, localT / dur));
+        const freq = inTone1 ? 587.33 : 739.99; // D5 -> F#5 (acorde limpio de seguridad)
+        resgPhase += (2 * Math.PI * freq) / sampleRate;
+        const fundamental = Math.sin(resgPhase);
+        const harmonic = Math.sin(resgPhase * 2) * 0.18;
+        return (fundamental + harmonic) * env * 0.55;
+      });
+      if (resguardoUri) {
+        this.resguardoAudioEl = new Audio(resguardoUri);
+        this.resguardoAudioEl.loop = true;
+        this.resguardoAudioEl.volume = 0.65;
+      }
+
+      // 5. Aviso suave Modo Resguardo (campanilla amable 3 notas para "Motor encendido / ¿Fuiste tú?")
+      let noticePhase = 0;
+      const noticeUri = createPcmWavDataUri(sampleRate, 0.95, (t) => {
+        const seg = t < 0.22 ? 0 : (t < 0.44 ? 1 : (t < 0.85 ? 2 : -1));
+        if (seg === -1) return 0;
+        const startT = seg === 0 ? 0.0 : (seg === 1 ? 0.22 : 0.44);
+        const dur = seg === 2 ? 0.41 : 0.22;
+        const localT = t - startT;
+        const env = Math.sin(Math.PI * Math.min(1, localT / dur)) * Math.exp(-localT * 2.2);
+        const freq = seg === 0 ? 523.25 : (seg === 1 ? 659.25 : 783.99); // C5 -> E5 -> G5
+        noticePhase += (2 * Math.PI * freq) / sampleRate;
+        return (Math.sin(noticePhase) + Math.sin(noticePhase * 2) * 0.12) * env * 0.5;
+      });
+      if (noticeUri) {
+        this.resguardoNoticeAudioEl = new Audio(noticeUri);
+        this.resguardoNoticeAudioEl.loop = false;
+        this.resguardoNoticeAudioEl.volume = 0.6;
       }
     } catch {}
   }
@@ -333,6 +375,14 @@ class EmergencySiren {
         this.speedAudioEl.pause();
         this.speedAudioEl.currentTime = 0;
       }
+      if (this.resguardoAudioEl) {
+        this.resguardoAudioEl.pause();
+        this.resguardoAudioEl.currentTime = 0;
+      }
+      if (this.resguardoNoticeAudioEl) {
+        this.resguardoNoticeAudioEl.pause();
+        this.resguardoNoticeAudioEl.currentTime = 0;
+      }
       if (this.intervalId) {
         clearInterval(this.intervalId);
         this.intervalId = null;
@@ -401,6 +451,80 @@ class EmergencySiren {
         }
       } catch {}
     }
+  }
+
+  // Campanilla suave de 3 notas para avisos informativos de Modo Resguardo (ej. "Vehículo encendido · ¿Fuiste tú?")
+  playResguardoNotice() {
+    this._ensureHtmlAudioElements();
+
+    try {
+      if (typeof navigator !== 'undefined' && navigator.vibrate) {
+        navigator.vibrate([120, 70, 150]);
+      }
+    } catch {}
+
+    try {
+      if (this.resguardoNoticeAudioEl) {
+        this.resguardoNoticeAudioEl.volume = 0.6;
+        this.resguardoNoticeAudioEl.currentTime = 0;
+        this.resguardoNoticeAudioEl.play().catch(() => {});
+      }
+    } catch {}
+
+    if (!this.isPlaying) {
+      try {
+        const ctx = this._getOrCreateContext();
+        if (ctx) {
+          if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+          const now = ctx.currentTime;
+          [523.25, 659.25, 783.99].forEach((freq, idx) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(freq, now + idx * 0.16);
+            gain.gain.setValueAtTime(0.001, now + idx * 0.16);
+            gain.gain.linearRampToValueAtTime(0.18, now + idx * 0.16 + 0.03);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.16 + 0.32);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(now + idx * 0.16);
+            osc.stop(now + idx * 0.16 + 0.35);
+          });
+        }
+      } catch {}
+    }
+  }
+
+  // Alarma continua distintiva y más suave para eventos críticos de Modo Resguardo (Movimiento / Perímetro / Jammer)
+  startResguardoAlert() {
+    this.stop();
+    this.isPlaying = true;
+    this._ensureHtmlAudioElements();
+
+    try {
+      if (this.resguardoAudioEl) {
+        this.resguardoAudioEl.volume = 0.65;
+        this.resguardoAudioEl.currentTime = 0;
+        this.resguardoAudioEl.play().catch(() => {});
+      }
+    } catch {}
+
+    try {
+      if (typeof navigator !== 'undefined' && navigator.vibrate) {
+        navigator.vibrate([260, 140, 260]);
+      }
+      this.vibrateIntervalId = setInterval(() => {
+        if (!this.isPlaying) return;
+        try {
+          if (typeof navigator !== 'undefined' && navigator.vibrate) {
+            navigator.vibrate([240, 160, 240]);
+          }
+          if (this.resguardoAudioEl && this.resguardoAudioEl.paused) {
+            this.resguardoAudioEl.play().catch(() => {});
+          }
+        } catch {}
+      }, 1500);
+    } catch {}
   }
 }
 

@@ -476,14 +476,15 @@ class TestFleetLifecycle(unittest.TestCase):
             [self.record(now, satellites=10, latitude=-15.4980, longitude=-70.1330)],
         )
 
-        # SOLO user_a activa Modo Resguardo (radio 50m)
+        # SOLO user_a activa Modo Resguardo (radio 20m por defecto)
         res_on = vehiculos.toggle_modo_resguardo(
             self.first.id,
-            schemas.VehiculoResguardoToggle(activo=True, radio_m=50),
+            schemas.VehiculoResguardoToggle(activo=True, radio_m=20),
             self.db,
             user_a,
         )
         self.assertTrue(res_on["modo_resguardo"])
+        self.assertEqual(res_on["resguardo_radio_m"], 20)
         self.assertAlmostEqual(res_on["resguardo_lat"], -15.4980, places=4)
 
         # Aislamiento estricto por usuario: user_b y superadmin siguen viendo modo_resguardo = False
@@ -552,3 +553,13 @@ class TestFleetLifecycle(unittest.TestCase):
         still_on["ignicion"] = True
         saved_still_on = tcp_listener.save_records_to_db(self.device_id, self.imei, [still_on])
         self.assertIsNone(saved_still_on["resguardo_ignition_notice"])
+
+        # 7) Desplazamiento >20m INCLUSO con batería desconectada (ext=0V, sabotaje) -> DEBE disparar movimiento_resguardo para user_b
+        moved_on_int_bat = self.record(now + timedelta(seconds=60), satellites=10, latitude=-15.50535, longitude=-70.1400)
+        moved_on_int_bat["ignicion"] = False
+        moved_on_int_bat["bateria_ext"] = 0.0
+        moved_on_int_bat["speed"] = 5
+        saved_moved = tcp_listener.save_records_to_db(self.device_id, self.imei, [moved_on_int_bat])
+        self.assertIsNotNone(saved_moved["resguardo_alert_info"])
+        self.assertEqual(saved_moved["resguardo_alert_info"]["tipo"], "movimiento_resguardo")
+        self.assertEqual(saved_moved["resguardo_alert_info"]["target_user_id"], user_b.id)

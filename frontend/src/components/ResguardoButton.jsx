@@ -30,14 +30,14 @@ export default function ResguardoButton({
     try {
       const { data } = await axios.put(
         `${API_BASE_URL}/api/vehiculos/${vehiculo.id}/resguardo`,
-        { activo: nextState, radio_m: vehiculo.resguardo_radio_m || 50 },
+        { activo: nextState, radio_m: 20 },
         { headers: { Authorization: `Bearer ${token}` }, timeout: 8000 }
       );
       const updated = {
         modo_resguardo: Boolean(data?.modo_resguardo),
         resguardo_lat: data?.resguardo_lat ?? null,
         resguardo_lng: data?.resguardo_lng ?? null,
-        resguardo_radio_m: data?.resguardo_radio_m ?? 50,
+        resguardo_radio_m: data?.resguardo_radio_m ?? 20,
         resguardo_activado_at: data?.resguardo_activado_at ?? null,
       };
       updateVehicleResguardoInAllFleetCaches(vehiculo.id, updated);

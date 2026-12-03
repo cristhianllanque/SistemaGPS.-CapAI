@@ -115,7 +115,7 @@ class Vehiculo(Base):
     modo_resguardo = Column(Boolean, default=False)
     resguardo_lat = Column(Float, nullable=True)
     resguardo_lng = Column(Float, nullable=True)
-    resguardo_radio_m = Column(Integer, default=50)
+    resguardo_radio_m = Column(Integer, default=20)
     resguardo_activado_at = Column(DateTime, nullable=True)
 
     empresa = relationship("Empresa", back_populates="vehiculos")
@@ -178,7 +178,7 @@ class UsuarioResguardo(Base):
     activo = Column(Boolean, default=True, nullable=False)
     lat = Column(Float, nullable=True)
     lng = Column(Float, nullable=True)
-    radio_m = Column(Integer, default=50)
+    radio_m = Column(Integer, default=20)
     ignicion_al_activar = Column(Boolean, default=False)
     activado_at = Column(DateTime, default=datetime.utcnow)
 

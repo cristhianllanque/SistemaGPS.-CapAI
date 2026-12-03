@@ -74,7 +74,7 @@ def _vehiculos_con_telemetria(query, db: Session, user_id: Optional[int] = None)
         data.modo_resguardo = is_my_resg_on
         data.resguardo_lat = my_resg.lat if is_my_resg_on else None
         data.resguardo_lng = my_resg.lng if is_my_resg_on else None
-        data.resguardo_radio_m = (my_resg.radio_m or 50) if my_resg else 50
+        data.resguardo_radio_m = (my_resg.radio_m or 20) if my_resg else 20
         data.resguardo_activado_at = my_resg.activado_at if is_my_resg_on else None
         if vehicle.empresa:
             data.empresa_nombre = vehicle.empresa.nombre
@@ -542,7 +542,7 @@ def toggle_modo_resguardo(
         entry.activo = True
         entry.lat = lat
         entry.lng = lng
-        entry.radio_m = payload.radio_m or 50
+        entry.radio_m = payload.radio_m or 20
         entry.ignicion_al_activar = current_ign
         entry.activado_at = now_utc
     else:
@@ -569,7 +569,7 @@ def toggle_modo_resguardo(
         "modo_resguardo": is_active,
         "resguardo_lat": entry.lat if is_active else None,
         "resguardo_lng": entry.lng if is_active else None,
-        "resguardo_radio_m": (entry.radio_m or 50) if entry else 50,
+        "resguardo_radio_m": (entry.radio_m or 20) if entry else 20,
         "resguardo_activado_at": (
             entry.activado_at.isoformat() + "Z"
             if (is_active and entry.activado_at)

@@ -370,7 +370,7 @@ class VehiculoVincular(BaseModel):
 
 class VehiculoResguardoToggle(BaseModel):
     activo: bool
-    radio_m: Optional[int] = Field(50, ge=25, le=500)
+    radio_m: Optional[int] = Field(20, ge=10, le=500)
 
 class LecturaGPSBase(BaseModel):
     latitud: Optional[float] = None
@@ -424,7 +424,7 @@ class VehiculoOut(BaseModel):
     modo_resguardo: Optional[bool] = False
     resguardo_lat: Optional[float] = None
     resguardo_lng: Optional[float] = None
-    resguardo_radio_m: Optional[int] = 50
+    resguardo_radio_m: Optional[int] = 20
     resguardo_activado_at: OptionalUTCDateTime = None
     conductor_id: Optional[int] = None
     dispositivo: Optional[DispositivoMini] = None

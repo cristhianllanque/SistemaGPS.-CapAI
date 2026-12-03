@@ -158,7 +158,13 @@ class ConnectionManager:
         dead = []
         for ws in targets:
             try:
-                await ws.send_json(dict(message))
+                payload = dict(message)
+                payload["target_user_id"] = int(user_id)
+                if "empresa_id" not in payload or payload["empresa_id"] is None:
+                    ws_emp = self.connection_empresas.get(ws)
+                    if ws_emp:
+                        payload["empresa_id"] = ws_emp
+                await ws.send_json(payload)
             except Exception:
                 dead.append(ws)
         for ws in dead:

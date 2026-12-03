@@ -148,7 +148,7 @@ export function updateVehicleResguardoInAllFleetCaches(vehiculoId, patch = {}) {
           modo_resguardo: Boolean(patch.modo_resguardo),
           resguardo_lat: patch.resguardo_lat ?? v.resguardo_lat ?? null,
           resguardo_lng: patch.resguardo_lng ?? v.resguardo_lng ?? null,
-          resguardo_radio_m: patch.resguardo_radio_m ?? v.resguardo_radio_m ?? 50,
+          resguardo_radio_m: patch.resguardo_radio_m ?? v.resguardo_radio_m ?? 20,
           resguardo_activado_at: patch.resguardo_activado_at ?? null,
         };
       });

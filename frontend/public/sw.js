@@ -52,7 +52,8 @@ self.addEventListener('push', (event) => {
       { action: 'open', title: '🚨 Abrir y Atender Ahora' }
     ],
     data: {
-      url: data.url || '/monitoreo'
+      url: data.url || '/monitoreo',
+      tag: data.tag || ''
     }
   };
 
@@ -76,11 +77,13 @@ self.addEventListener('push', (event) => {
   );
 });
 
-// 4. Clic en la Notificación (Lleva al usuario directo a la unidad en el mapa y activa la sirena)
+// 4. Clic en la Notificación (Lleva al usuario directo a la unidad en el mapa)
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
 
   const targetUrl = event.notification.data?.url || '/monitoreo';
+  const targetTag = event.notification.data?.tag || '';
+  const isResguardoIgn = targetUrl.includes('resguardo_ign=') || targetTag.includes('copai-resguardo-ign');
 
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
@@ -88,7 +91,7 @@ self.addEventListener('notificationclick', (event) => {
         if ('focus' in client) {
           if (client.url.includes(self.location.origin)) {
             try {
-              client.postMessage({ type: 'COPAI_NOTIFICATION_CLICK', url: targetUrl });
+              client.postMessage({ type: 'COPAI_NOTIFICATION_CLICK', url: targetUrl, tag: targetTag });
             } catch (e) {}
             client.navigate(targetUrl);
             return client.focus();
@@ -96,6 +99,9 @@ self.addEventListener('notificationclick', (event) => {
         }
       }
       if (clients.openWindow) {
+        if (isResguardoIgn) {
+          return clients.openWindow(targetUrl);
+        }
         const sep = targetUrl.includes('?') ? '&' : '?';
         return clients.openWindow(`${targetUrl}${sep}alerta=1`);
       }
