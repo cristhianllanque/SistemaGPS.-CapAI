@@ -584,6 +584,87 @@ def toggle_modo_resguardo(
     return {"status": "ok", **payload_out}
 
 
+@router.post("/{vehiculo_id}/resguardo/no-fui-yo")
+def confirmar_encendido_no_autorizado(
+    vehiculo_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.Usuario = Depends(get_current_user),
+):
+    """
+    Cuando el usuario pulsa '🚨 No fui yo' en el aviso de encendido de Modo Resguardo:
+    crea una alerta privada pendiente ('encendido_no_autorizado') exclusivamente para este usuario,
+    marcando el vehículo en ROJO en su mapa con barra de seguimiento activa hasta que marque 'Solucionado'.
+    """
+    vehiculo = db.query(models.Vehiculo).options(
+        joinedload(models.Vehiculo.conductor)
+    ).filter(models.Vehiculo.id == vehiculo_id, models.Vehiculo.activo == True).first()
+    if not vehiculo:
+        raise HTTPException(status_code=404, detail="Vehículo no encontrado")
+    if current_user.rol != "superadmin" and vehiculo.empresa_id != current_user.empresa_id:
+        raise HTTPException(status_code=403, detail="No tienes permisos sobre este vehículo")
+
+    from app.services.tcp_listener import LATEST_LIVE_TELEMETRY
+    lat, lng = 0.0, 0.0
+    if vehiculo.dispositivo_id:
+        live_mem = LATEST_LIVE_TELEMETRY.get((vehiculo.id, vehiculo.dispositivo_id)) or {}
+        c_lat, c_lng = live_mem.get("latitud"), live_mem.get("longitud")
+        if c_lat is not None and c_lng is not None and (c_lat != 0 or c_lng != 0):
+            lat, lng = float(c_lat), float(c_lng)
+    if lat == 0.0 and lng == 0.0:
+        last_lec = (
+            db.query(models.LecturaGPS.latitud, models.LecturaGPS.longitud)
+            .filter(
+                models.LecturaGPS.vehiculo_id == vehiculo.id,
+                (models.LecturaGPS.latitud != 0) | (models.LecturaGPS.longitud != 0),
+            )
+            .order_by(models.LecturaGPS.timestamp.desc())
+            .first()
+        )
+        if last_lec:
+            lat, lng = float(last_lec[0]), float(last_lec[1])
+
+    now_utc = datetime.utcnow()
+    existing = db.query(models.AlertaPanico).filter(
+        models.AlertaPanico.vehiculo_id == vehiculo.id,
+        models.AlertaPanico.usuario_objetivo_id == current_user.id,
+        models.AlertaPanico.tipo == "encendido_no_autorizado",
+        models.AlertaPanico.estado == "pendiente",
+    ).order_by(models.AlertaPanico.fecha_hora.desc()).first()
+
+    if existing:
+        existing.latitud = lat
+        existing.longitud = lng
+        existing.fecha_hora = now_utc
+        alerta = existing
+    else:
+        alerta = models.AlertaPanico(
+            vehiculo_id=vehiculo.id,
+            usuario_objetivo_id=current_user.id,
+            latitud=lat,
+            longitud=lng,
+            estado="pendiente",
+            tipo="encendido_no_autorizado",
+            fecha_hora=now_utc,
+            observaciones_atencion="Encendido no autorizado confirmado por el usuario (No fui yo) en Modo Resguardo.",
+        )
+        db.add(alerta)
+    db.commit()
+    db.refresh(alerta)
+
+    out = {
+        "id": alerta.id,
+        "vehiculo_id": vehiculo.id,
+        "placa": vehiculo.placa,
+        "conductor_nombre": vehiculo.conductor.nombre if vehiculo.conductor else "Titular / Unidad",
+        "latitud": alerta.latitud,
+        "longitud": alerta.longitud,
+        "estado": alerta.estado,
+        "tipo": alerta.tipo,
+        "fecha_hora": alerta.fecha_hora.isoformat() + "Z",
+    }
+    return out
+
+
 @router.get("/{vehiculo_id}/historial", response_model=schemas.HistorialResponse)
 def get_historial(
     vehiculo_id: int,

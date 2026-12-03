@@ -52,6 +52,7 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
   const isSabotage = alertData?.tipo === 'sabotaje';
   const isJammer = alertData?.tipo === 'jammer';
   const isResguardoMove = alertData?.tipo === 'movimiento_resguardo';
+  const isUnauthorizedIgn = alertData?.tipo === 'encendido_no_autorizado';
   const isResguardo = isJammer || isResguardoMove;
   const velocidad = alertData?.velocidad || alertData?.data?.velocidad;
   const limite = alertData?.limite || alertData?.limite_velocidad || 90;
@@ -84,6 +85,8 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
           ? 'Alerta de posible Jammer verificada desde el aplicativo'
           : isResguardoMove
           ? 'Movimiento en Modo Resguardo verificado desde el aplicativo'
+          : isUnauthorizedIgn
+          ? 'Encendido no autorizado verificado y solucionado'
           : 'Alerta SOS verificada desde el aplicativo');
 
       await axios.put(
@@ -161,6 +164,8 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
                   ? '¡POSIBLE JAMMER / SIN SEÑAL!'
                   : isResguardoMove
                   ? '¡MOVIMIENTO EN RESGUARDO!'
+                  : isUnauthorizedIgn
+                  ? '¡ENCENDIDO NO AUTORIZADO!'
                   : '¡BOTÓN DE PÁNICO SOS!'}
               </h2>
               <p className={`text-[11px] leading-tight truncate mt-0.5 ${headerSubText}`}>
@@ -172,6 +177,8 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
                   ? 'Interferencia o corte súbito de señal GPS'
                   : isResguardoMove
                   ? (alertData.message || 'Movimiento o remolque detectado')
+                  : isUnauthorizedIgn
+                  ? 'Confirmado por el usuario (No fui yo) · En seguimiento'
                   : 'Emergencia activada en tiempo real'}
               </p>
             </div>

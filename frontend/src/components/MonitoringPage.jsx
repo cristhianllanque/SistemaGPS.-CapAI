@@ -354,7 +354,11 @@ export default function MonitoringPage() {
       if (emergency) {
         setEmergencyVehicleId(emergency.vehiculo_id);
         if (focusEmergency) setSelectedVehicleId(emergency.vehiculo_id);
-        siren.start();
+        if (emergency.tipo === 'panico' || emergency.tipo === 'sabotaje') {
+          siren.start();
+        } else if (emergency.tipo === 'movimiento_resguardo' || emergency.tipo === 'jammer') {
+          siren.startResguardoAlert();
+        }
       } else {
         setEmergencyVehicleId(null);
         siren.stop();
@@ -431,6 +435,19 @@ export default function MonitoringPage() {
       setEmergencyVehicleId(null);
       refreshVehiculosSilently();
       loadPendingAlerts();
+      return;
+    }
+
+    if (detail.type === 'resguardo_tracking_started' && detail.vehiculo_id) {
+      const targetVehId = Number(detail.vehiculo_id);
+      setEmergencyVehicleId(targetVehId);
+      setSelectedVehicleId(targetVehId);
+      if (detail.alerta) {
+        setAlertas((prev) => {
+          const exists = prev.some((a) => Number(a.id || a.alerta_id) === Number(detail.alerta.id));
+          return exists ? prev : [detail.alerta, ...prev];
+        });
+      }
       return;
     }
 

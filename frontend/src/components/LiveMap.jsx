@@ -572,7 +572,6 @@ export default function LiveMap({
         <div className="absolute top-16 md:top-auto md:bottom-5 left-1/2 -translate-x-1/2 z-[1000] bg-slate-900/90 backdrop-blur-sm text-white px-3.5 sm:px-4 py-1.5 sm:py-2 rounded-full shadow-xl flex items-center gap-2 sm:gap-3 border border-slate-700 text-xs sm:text-sm max-w-[94vw]">
           <Navigation size={14} className="text-blue-400 shrink-0" />
           <span className="truncate">Siguiendo: <strong>{trackedVehicle.placa}</strong></span>
-          <ResguardoButton vehiculo={trackedVehicle} size="sm" darkSurface />
           {isTrackedSpeeding && (
             <span className="text-[10px] sm:text-xs bg-amber-500/30 text-amber-300 border border-amber-500/50 px-2 py-0.5 rounded-full font-bold flex items-center gap-1 animate-pulse shrink-0">
               ⚡ {trackedVehicle.ultima_lectura?.velocidad} km/h
@@ -740,7 +739,7 @@ export default function LiveMap({
           const liveSpeed = isOnline && u ? (u.velocidad || 0) : 0;
 
           const isSabotage = u && Boolean(u.sabotaje) && (u.bateria_ext === null || u.bateria_ext === undefined || u.bateria_ext < 7.0);
-          const isThisEmergency = isOnline && (emergencyVehicleId === v.id || Boolean(u.boton_panico));
+          const isThisEmergency = (emergencyVehicleId === v.id) || (isOnline && Boolean(u.boton_panico));
           const vehSpeedLimit = v.empresa_limite_velocidad || limiteVelocidad || 90;
           const isSpeeding = isOnline && (liveSpeed > vehSpeedLimit);
           const isThisRouted = routeTargetVehicleId === v.id;

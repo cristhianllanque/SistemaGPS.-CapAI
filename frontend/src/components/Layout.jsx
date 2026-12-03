@@ -250,6 +250,26 @@ export default function Layout() {
       if (!critical) return;
 
       const critId = Number(critical.id || critical.alerta_id);
+
+      // Si es un seguimiento de "No fui yo" (encendido_no_autorizado), mantenerlo directo en la barra roja superior
+      // marcando el vehículo en rojo sin tapar el mapa con un modal invasivo.
+      if (critical.tipo === 'encendido_no_autorizado' && !forceReopen) {
+        setTrackingAlert((currTrack) => {
+          if (currTrack && Number(currTrack.id) === critId) return currTrack;
+          return {
+            id: critId,
+            vehiculo_id: critical.vehiculo_id,
+            placa: critical.placa,
+            conductor_nombre: critical.conductor_nombre || critical.conductor,
+            latitud: critical.latitud,
+            longitud: critical.longitud,
+            tipo: 'encendido_no_autorizado',
+            fecha_hora: critical.fecha_hora || new Date().toISOString()
+          };
+        });
+        return;
+      }
+
       const alertKey = `${critId}:${critical.tipo || 'panico'}:${critical.fecha_hora || ''}:${critical.velocidad || ''}`;
       const isNewDetection = !notifiedAlertKeysRef.current.has(alertKey);
       notifiedAlertKeysRef.current.add(alertKey);
@@ -965,13 +985,32 @@ export default function Layout() {
             </button>
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
                 const vId = ignitionNotice.vehiculo_id;
                 const placa = ignitionNotice.placa;
                 siren.stop();
                 setIgnitionNotice(null);
-                navigate('/monitoreo', { state: { focusVehiculoId: vId, forceFollow: true } });
-                setPushToast(`🛡️ ¡Alerta! Modo Resguardo sigue activo vigilando ${placa}`);
+                try {
+                  const activeTok = localStorage.getItem('token');
+                  const { data: created } = await axios.post(
+                    `${API_BASE_URL}/api/vehiculos/${vId}/resguardo/no-fui-yo`,
+                    {},
+                    { headers: { Authorization: `Bearer ${activeTok}` }, timeout: 8000 }
+                  );
+                  if (created?.id) {
+                    dismissedAlertIdsRef.current.add(`${Number(created.id)}:${created.fecha_hora || ''}`);
+                    setTrackingAlert(created);
+                    setTrackingMuted(true);
+                    emitLiveSync({
+                      type: 'resguardo_tracking_started',
+                      entity: 'alertas',
+                      vehiculo_id: vId,
+                      alerta: created
+                    });
+                  }
+                } catch {}
+                navigate(`/monitoreo?vehiculo=${vId}`);
+                setPushToast(`🚨 Seguimiento activo en ROJO para ${placa} · Toca "Solucionado" al finalizar`);
                 setTimeout(() => setPushToast(''), 4500);
               }}
               className="py-2 px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold cursor-pointer active:scale-95 shadow-sm"
@@ -1233,12 +1272,13 @@ export default function Layout() {
           </div>
         </header>
 
-        {/* Barra Persistente "En Seguimiento" cuando el usuario pulsó Ver Mapa sin cerrar la alerta */}
+        {/* Barra Persistente "En Seguimiento" cuando el usuario pulsó Ver Mapa o "No fui yo" */}
         {trackingAlert && !activeAlert && (() => {
           const isTrackSabotage = trackingAlert.tipo === 'sabotaje';
           const isTrackSpeed = trackingAlert.tipo === 'exceso_velocidad';
           const isTrackJammer = trackingAlert.tipo === 'jammer';
           const isTrackMov = trackingAlert.tipo === 'movimiento_resguardo';
+          const isTrackUnauthIgn = trackingAlert.tipo === 'encendido_no_autorizado';
           const barColors = isTrackSabotage
             ? 'bg-orange-600 text-white'
             : isTrackSpeed
@@ -1251,9 +1291,31 @@ export default function Layout() {
           const muteBtnCls = isTrackSpeed
             ? 'bg-slate-950/12 hover:bg-slate-950/20 text-slate-950'
             : 'bg-white/15 hover:bg-white/25 text-white';
+
+          const handleQuickResolveTracking = async () => {
+            if (!trackingAlert?.id) return;
+            const resolved = trackingAlert;
+            try {
+              const activeTok = localStorage.getItem('token');
+              await axios.put(
+                `${API_BASE_URL}/api/alertas/${resolved.id}/atender`,
+                {
+                  estado: 'atendida',
+                  observaciones_atencion: 'Seguimiento finalizado · Caso solucionado por el usuario'
+                },
+                { headers: { Authorization: `Bearer ${activeTok}` }, timeout: 8000 }
+              );
+              handleAlertAttended();
+              setPushToast(`✅ Caso solucionado · ${resolved.placa || 'Unidad'} volvió a estado normal`);
+              setTimeout(() => setPushToast(''), 3500);
+            } catch {
+              handleReopenTrackedAlert();
+            }
+          };
+
           return (
             <div
-              className={`flex-shrink-0 z-40 px-3 py-2 flex items-center justify-between gap-2 shadow-md select-none ${barColors}`}
+              className={`flex-shrink-0 z-40 px-3 py-1.5 flex items-center justify-between gap-2 shadow-md select-none ${barColors}`}
             >
               <button
                 type="button"
@@ -1272,28 +1334,34 @@ export default function Layout() {
                       ? 'Posible Jammer'
                       : isTrackMov
                       ? 'Movimiento en Resguardo'
+                      : isTrackUnauthIgn
+                      ? 'Encendido no autorizado'
                       : 'Botón de Pánico SOS'}
                   </p>
                   <p className={`text-[10px] truncate leading-tight ${subTextCls}`}>
-                    Caso abierto pendiente de atención — toca para registrar cierre
+                    {isTrackUnauthIgn
+                      ? 'Unidad marcada en rojo en el mapa — pulsa Solucionado al finalizar'
+                      : 'Caso abierto en seguimiento — toca para ver detalle o cerrar'}
                   </p>
                 </div>
               </button>
               <div className="flex items-center gap-1.5 flex-shrink-0">
+                {!isTrackUnauthIgn && (
+                  <button
+                    type="button"
+                    onClick={handleToggleTrackingSound}
+                    className={`p-1.5 rounded-lg active:scale-95 transition-all cursor-pointer ${muteBtnCls}`}
+                    title={trackingMuted ? 'Reactivar aviso sonoro' : 'Silenciar aviso sonoro'}
+                  >
+                    {trackingMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={handleToggleTrackingSound}
-                  className={`p-1.5 rounded-lg active:scale-95 transition-all cursor-pointer ${muteBtnCls}`}
-                  title={trackingMuted ? 'Reactivar aviso sonoro' : 'Silenciar aviso sonoro'}
-                >
-                  {trackingMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleReopenTrackedAlert}
+                  onClick={isTrackUnauthIgn ? handleQuickResolveTracking : handleReopenTrackedAlert}
                   className="px-2.5 py-1 rounded-lg bg-white text-slate-900 font-extrabold text-[11px] sm:text-xs shadow-xs active:scale-95 transition-all cursor-pointer"
                 >
-                  Atender
+                  {isTrackUnauthIgn ? '✓ Solucionado' : 'Atender'}
                 </button>
               </div>
             </div>
