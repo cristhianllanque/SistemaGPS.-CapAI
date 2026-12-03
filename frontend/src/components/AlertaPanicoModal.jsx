@@ -50,6 +50,7 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
 
   const isSpeed = alertData?.tipo === 'exceso_velocidad';
   const isSabotage = alertData?.tipo === 'sabotaje';
+  const isCrash = alertData?.tipo === 'choque';
   const isJammer = alertData?.tipo === 'jammer';
   const isResguardoMove = alertData?.tipo === 'movimiento_resguardo';
   const isUnauthorizedIgn = alertData?.tipo === 'encendido_no_autorizado';
@@ -79,6 +80,8 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
         (observaciones || '').trim() ||
         (isSabotage
           ? 'Sabotaje verificado desde el aplicativo'
+          : isCrash
+          ? 'Posible choque / caída verificado desde el aplicativo'
           : isSpeed
           ? 'Exceso de velocidad verificado desde el aplicativo'
           : isJammer
@@ -114,6 +117,8 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
 
   const headerBg = isSabotage
     ? 'bg-orange-600 text-white'
+    : isCrash
+    ? 'bg-fuchsia-600 text-white'
     : isSpeed
     ? 'bg-yellow-400 text-slate-950'
     : isResguardo
@@ -124,6 +129,8 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
   const closeBtnColor = isSpeed ? 'text-slate-900/75 hover:text-slate-950' : 'text-white/85 hover:text-white';
   const borderClass = isSabotage
     ? 'border-orange-500 animate-pulse-border-orange'
+    : isCrash
+    ? 'border-fuchsia-500 animate-pulse-border-fuchsia'
     : isSpeed
     ? 'border-yellow-400 animate-pulse-border-yellow'
     : isResguardo
@@ -158,6 +165,8 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
               <h2 className="text-xs sm:text-sm font-extrabold uppercase tracking-wide leading-tight truncate">
                 {isSabotage
                   ? '¡ALERTA DE SABOTAJE / BATERÍA!'
+                  : isCrash
+                  ? '¡POSIBLE CHOQUE / CAÍDA!'
                   : isSpeed
                   ? '¡EXCESO DE VELOCIDAD!'
                   : isJammer
@@ -171,6 +180,8 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
               <p className={`text-[11px] leading-tight truncate mt-0.5 ${headerSubText}`}>
                 {isSabotage
                   ? 'Corte de energía principal detectado'
+                  : isCrash
+                  ? `Impacto fuerte detectado${velocidad != null ? ` (${velocidad} km/h)` : ''}`
                   : isSpeed
                   ? 'Superó el límite de velocidad'
                   : isJammer
@@ -358,6 +369,8 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
                 className={`flex-1 ${
                   isSabotage
                     ? 'bg-orange-600 hover:bg-orange-700 text-white'
+                    : isCrash
+                    ? 'bg-fuchsia-600 hover:bg-fuchsia-700 text-white'
                     : isSpeed
                     ? 'bg-yellow-400 hover:bg-yellow-500 text-slate-950'
                     : isResguardo
@@ -391,6 +404,10 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
           0%, 100% { border-color: #4f46e5; box-shadow: 0 0 0 0 rgba(79, 70, 229, 0.65); }
           50% { border-color: #a5b4fc; box-shadow: 0 0 0 10px rgba(79, 70, 229, 0); }
         }
+        @keyframes pulse-border-fuchsia {
+          0%, 100% { border-color: #c026d3; box-shadow: 0 0 0 0 rgba(217, 70, 239, 0.7); }
+          50% { border-color: #f0abfc; box-shadow: 0 0 0 10px rgba(217, 70, 239, 0); }
+        }
         .animate-pulse-border {
           animation: pulse-border 2s infinite;
         }
@@ -402,6 +419,9 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
         }
         .animate-pulse-border-indigo {
           animation: pulse-border-indigo 2s infinite;
+        }
+        .animate-pulse-border-fuchsia {
+          animation: pulse-border-fuchsia 2s infinite;
         }
       `
         }}

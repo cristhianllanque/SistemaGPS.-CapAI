@@ -563,3 +563,32 @@ class TestFleetLifecycle(unittest.TestCase):
         self.assertIsNotNone(saved_moved["resguardo_alert_info"])
         self.assertEqual(saved_moved["resguardo_alert_info"]["tipo"], "movimiento_resguardo")
         self.assertEqual(saved_moved["resguardo_alert_info"]["target_user_id"], user_b.id)
+
+    def test_crash_detection_avl_247_creates_company_isolated_alert(self):
+        self.link(self.first)
+        user_origin = models.Usuario(
+            nombre="Familiar Origen", email="fam_orig@flota.com", rol="operador",
+            empresa=self.origin, password_hash="x", activo=True,
+        )
+        user_other = models.Usuario(
+            nombre="Otro Cliente", email="fam_other@flota.com", rol="operador",
+            empresa=self.destination, password_hash="x", activo=True,
+        )
+        self.db.add_all([user_origin, user_other])
+        self.db.commit()
+
+        now = datetime.utcnow()
+        crash_rec = self.record(now, satellites=10, latitude=-15.4980, longitude=-70.1330)
+        crash_rec["speed"] = 42
+        crash_rec["io_dict"] = {239: 1, 247: 1}
+        crash_rec["crash_detectado"] = True
+        saved = tcp_listener.save_records_to_db(self.device_id, self.imei, [crash_rec])
+
+        self.assertIsNotNone(saved["crash_alert_info"])
+        self.assertEqual(saved["crash_alert_info"]["velocidad"], 42)
+
+        from app.api import alertas as alertas_api
+        origin_pending = alertas_api.get_alertas_pendientes(None, None, self.db, user_origin)
+        other_pending = alertas_api.get_alertas_pendientes(None, None, self.db, user_other)
+        self.assertEqual([a.tipo for a in origin_pending], ["choque"])
+        self.assertEqual(other_pending, [])

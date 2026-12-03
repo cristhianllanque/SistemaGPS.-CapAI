@@ -48,6 +48,7 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
     panic_alert_id = None
     speed_alert_info = None
     sabotage_alert_info = None
+    crash_alert_info = None
     resguardo_alerts = []
     resguardo_ignition_notice = None
 
@@ -430,6 +431,52 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
                             "target_user_id": usr.id,
                         }
                     )
+
+            # 5. Detección de Choque / Caída (Teltonika Crash Detection - AVL ID 247)
+            crash_val = io_dict.get(247)
+            is_crash = bool(r.get("crash_detectado")) or (isinstance(crash_val, (int, float)) and crash_val > 0)
+            if is_crash:
+                existing_crash = db.query(models.AlertaPanico).filter(
+                    models.AlertaPanico.vehiculo_id == vehiculo_id,
+                    models.AlertaPanico.estado == "pendiente",
+                    models.AlertaPanico.tipo == "choque",
+                ).order_by(models.AlertaPanico.fecha_hora.desc()).first()
+                crash_obs = (
+                    f"Impacto fuerte / posible choque o caída detectado por acelerómetro GPS "
+                    f"(velocidad al impacto: {curr_speed} km/h)."
+                )
+                if not existing_crash:
+                    alerta_crash = models.AlertaPanico(
+                        vehiculo_id=vehiculo_id,
+                        latitud=alert_lat,
+                        longitud=alert_lng,
+                        estado="pendiente",
+                        tipo="choque",
+                        velocidad=curr_speed,
+                        fecha_hora=ts,
+                        observaciones_atencion=crash_obs,
+                    )
+                    db.add(alerta_crash)
+                    db.flush()
+                    crash_alert_info = {
+                        "alerta_id": alerta_crash.id,
+                        "velocidad": curr_speed,
+                        "latitud": alert_lat,
+                        "longitud": alert_lng,
+                        "detalle": crash_obs,
+                    }
+                else:
+                    existing_crash.latitud = alert_lat
+                    existing_crash.longitud = alert_lng
+                    existing_crash.velocidad = curr_speed
+                    existing_crash.fecha_hora = ts
+                    crash_alert_info = {
+                        "alerta_id": existing_crash.id,
+                        "velocidad": curr_speed,
+                        "latitud": alert_lat,
+                        "longitud": alert_lng,
+                        "detalle": crash_obs,
+                    }
                 
         has_pending_sab = db.query(models.AlertaPanico.id).filter(
             models.AlertaPanico.vehiculo_id == vehiculo_id,
@@ -446,6 +493,7 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
             "panic_alert_id": panic_alert_id,
             "speed_alert_info": speed_alert_info,
             "sabotage_alert_info": sabotage_alert_info,
+            "crash_alert_info": crash_alert_info,
             "resguardo_alerts": resguardo_alerts,
             "resguardo_alert_info": resguardo_alerts[-1] if resguardo_alerts else None,
             "resguardo_ignition_notice": resguardo_ignition_notice,
@@ -597,6 +645,7 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
                         panic_alert_id = update["panic_alert_id"]
                         speed_alert_info = update["speed_alert_info"]
                         sabotage_alert_info = update["sabotage_alert_info"]
+                        crash_alert_info = update.get("crash_alert_info")
                         resguardo_alerts = update.get("resguardo_alerts") or []
                         resguardo_ignition_notice = update.get("resguardo_ignition_notice")
                         broadcast_msg = {
@@ -684,6 +733,31 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
                                     f"CORTE DE BATERÍA ({sabotage_alert_info['bateria_ext']}V) en unidad {placa}. ¡Toque para ver ubicación y atender!",
                                     "/monitoreo",
                                     f"copai-sabotage-{vehiculo_id}",
+                                )
+                            )
+
+                        if crash_alert_info:
+                            crash_msg = {
+                                "type": "crash_alert",
+                                "alerta_id": crash_alert_info["alerta_id"],
+                                "vehiculo_id": vehiculo_id,
+                                "placa": placa,
+                                "conductor": conductor,
+                                "velocidad": crash_alert_info["velocidad"],
+                                "latitud": crash_alert_info["latitud"],
+                                "longitud": crash_alert_info["longitud"],
+                                "fecha_hora": latest_record["timestamp"],
+                                "message": crash_alert_info["detalle"],
+                            }
+                            await manager.broadcast_flota(empresa_id, crash_msg)
+                            asyncio.create_task(
+                                run_in_thread(
+                                    send_web_push_sync,
+                                    empresa_id,
+                                    f"💥 ¡POSIBLE CHOQUE / CAÍDA! ({placa})",
+                                    f"Impacto fuerte detectado en unidad {placa} ({conductor}) a {crash_alert_info['velocidad']} km/h. ¡Toque para ver ubicación exacta!",
+                                    "/monitoreo",
+                                    f"copai-crash-{vehiculo_id}",
                                 )
                             )
 

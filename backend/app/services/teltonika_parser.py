@@ -198,12 +198,15 @@ class TeltonikaCodec8Parser:
             ain1_val = io_dict.get(9)
             ain1_panic = isinstance(ain1_val, (int, float)) and ain1_val >= 8000
             unplug_detected = bool(io_dict[252]) if 252 in io_dict else (io_event_id == 252)
-            # Sensores de Modo Resguardo (acelerómetro 3D + detección RF de Jammer en Teltonika FMC920/FMC130):
+            # Sensores de Modo Resguardo y Seguridad Activa (acelerómetro 3D + detección RF en Teltonika FMC920/FMC130):
             # - AVL ID 240: Movement (movimiento por acelerómetro)
             # - AVL ID 246: Towing Detection (remolque / inclinación / levante en moto o grúa)
+            # - AVL ID 247: Crash Detection (choque fuerte / caída en moto: 1..6 = impacto detectado)
             # - AVL ID 249: Jamming Detection (inhibidor de señal GSM/GNSS)
             movimiento_sensor = bool(io_dict[240]) if 240 in io_dict else (io_event_id == 240)
             remolque_towing = bool(io_dict[246]) if 246 in io_dict else (io_event_id == 246)
+            crash_val = io_dict.get(247)
+            crash_detectado = (isinstance(crash_val, (int, float)) and crash_val > 0) or (io_event_id == 247)
             jamming_detectado = bool(io_dict[249]) if 249 in io_dict else (io_event_id == 249)
 
             record = {
@@ -221,6 +224,8 @@ class TeltonikaCodec8Parser:
                 'unplug_sabotaje': bool(unplug_detected),
                 'movimiento_sensor': bool(movimiento_sensor),
                 'remolque_towing': bool(remolque_towing),
+                'crash_detectado': bool(crash_detectado),
+                'crash_codigo': int(crash_val) if isinstance(crash_val, (int, float)) else (1 if io_event_id == 247 else 0),
                 'jamming_detectado': bool(jamming_detectado),
                 'bateria_ext': round(io_dict[66] / 1000.0, 2) if 66 in io_dict else None,
                 'bateria_int': round(io_dict[67] / 1000.0, 2) if 67 in io_dict else None,

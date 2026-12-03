@@ -16,7 +16,8 @@ import {
   Shield,
   Radio,
   KeyRound,
-  List
+  List,
+  AlertOctagon
 } from 'lucide-react';
 import { formatPeruDateTime, formatPeruTime, getPeruDateParts, parseServerUTC } from '../utils/peruTime';
 import AlertaPanicoModal from './AlertaPanicoModal';
@@ -109,15 +110,17 @@ export default function AlertsPage() {
     let sabotaje = 0;
     let velocidad = 0;
     let resguardo = 0;
+    let choque = 0;
     let pendientes = 0;
     for (const a of alertas) {
       if (a.tipo === 'panico') panico += 1;
       else if (a.tipo === 'sabotaje') sabotaje += 1;
       else if (a.tipo === 'exceso_velocidad') velocidad += 1;
+      else if (a.tipo === 'choque') choque += 1;
       else if (isResguardoTipo(a.tipo)) resguardo += 1;
       if (a.estado === 'pendiente') pendientes += 1;
     }
-    return { total: alertas.length, panico, sabotaje, velocidad, resguardo, pendientes };
+    return { total: alertas.length, panico, sabotaje, velocidad, resguardo, choque, pendientes };
   }, [alertas]);
 
   const filteredAlertas = useMemo(() => {
@@ -127,6 +130,7 @@ export default function AlertsPage() {
       if (filterTipo === 'sabotaje') return a.tipo === 'sabotaje';
       if (filterTipo === 'velocidad') return a.tipo === 'exceso_velocidad';
       if (filterTipo === 'resguardo') return isResguardoTipo(a.tipo);
+      if (filterTipo === 'choque') return a.tipo === 'choque';
       return true;
     });
   }, [alertas, filterTipo, soloPendientes]);
@@ -250,6 +254,21 @@ export default function AlertsPage() {
         primaryBtn: 'bg-violet-600 hover:bg-violet-500 text-white shadow-lg shadow-violet-600/30',
       };
     }
+    if (alerta.tipo === 'choque') {
+      return {
+        title: 'Posible Choque / Caída',
+        subtitle: alerta.velocidad != null ? `Impacto fuerte detectado (${alerta.velocidad} km/h)` : 'Impacto fuerte detectado por acelerómetro',
+        Icon: AlertOctagon,
+        isSos: false,
+        discBg: 'bg-fuchsia-500/25 text-fuchsia-300 ring-1 ring-fuchsia-400/55',
+        activeBg: 'linear-gradient(125deg, rgba(217, 70, 239, 0.34) 0%, rgba(40, 17, 38, 0.94) 58%, rgba(18, 22, 32, 0.98) 100%)',
+        activeBorder: 'border-fuchsia-400/75 shadow-[0_0_26px_-5px_rgba(232,121,249,0.65)]',
+        resolvedBg: 'linear-gradient(112deg, rgba(217, 70, 239, 0.17) 0%, rgba(21, 26, 37, 0.96) 46%, rgba(17, 22, 33, 0.98) 100%)',
+        resolvedBorder: 'border-fuchsia-400/25 hover:border-fuchsia-400/45',
+        activeTagCls: 'bg-fuchsia-500/25 text-fuchsia-200 border-fuchsia-400/45',
+        primaryBtn: 'bg-fuchsia-600 hover:bg-fuchsia-500 text-white shadow-lg shadow-fuchsia-600/35',
+      };
+    }
     if (alerta.tipo === 'movimiento_resguardo') {
       return {
         title: 'Alerta de Resguardo',
@@ -347,6 +366,19 @@ export default function AlertsPage() {
       iconCls: 'text-violet-300',
       badgeCls: 'bg-violet-500 text-white',
     },
+    {
+      id: 'choque',
+      label: 'Choque',
+      count: counts.choque,
+      Icon: AlertOctagon,
+      isSos: false,
+      bgActive: 'linear-gradient(155deg, rgba(232, 121, 249, 0.38) 0%, rgba(74, 18, 68, 0.92) 100%)',
+      bgIdle: 'linear-gradient(155deg, rgba(217, 70, 239, 0.18) 0%, rgba(39, 16, 40, 0.92) 100%)',
+      borderActive: 'border-fuchsia-400 shadow-[0_0_18px_-3px_rgba(232,121,249,0.65)]',
+      borderIdle: 'border-fuchsia-400/40 hover:border-fuchsia-400/65',
+      iconCls: 'text-fuchsia-300',
+      badgeCls: 'bg-fuchsia-500 text-white',
+    },
   ];
 
   return (
@@ -373,8 +405,8 @@ export default function AlertsPage() {
         />
       )}
 
-      {/* 5 Botones Icónicos con Resplandor y Conteo Flotante (directo al grano, sin encabezados de relleno) */}
-      <div className="grid grid-cols-5 gap-2 sm:gap-3 w-full pt-1">
+      {/* 6 Botones Icónicos con Resplandor y Conteo Flotante (3x2 en móvil para 0 recortes, 6 en línea en PC) */}
+      <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 sm:gap-3 w-full pt-1">
         {filterTiles.map((tile) => {
           const isActive = filterTipo === tile.id;
           return (

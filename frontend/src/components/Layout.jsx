@@ -310,6 +310,7 @@ export default function Layout() {
           siren.start();
         }
         const isSab = critical.tipo === 'sabotaje';
+        const isCrash = critical.tipo === 'choque';
         const isSpd = critical.tipo === 'exceso_velocidad';
         const isJam = critical.tipo === 'jammer';
         const isMov = critical.tipo === 'movimiento_resguardo';
@@ -319,6 +320,8 @@ export default function Layout() {
         ) {
           const title = isSab
             ? `🟠 ¡SABOTAJE DE BATERÍA! (${critical.placa || 'UNIDAD'})`
+            : isCrash
+            ? `💥 ¡POSIBLE CHOQUE / CAÍDA! (${critical.placa || 'UNIDAD'})`
             : isSpd
             ? `🟡 ¡EXCESO DE VELOCIDAD! (${critical.placa || 'UNIDAD'})`
             : isJam
@@ -328,6 +331,8 @@ export default function Layout() {
             : `🔴 ¡BOTÓN DE PÁNICO! (${critical.placa || 'UNIDAD'})`;
           const body = isSab
             ? `Corte de batería principal detectado (${critical.bateria_ext ?? 0}V).`
+            : isCrash
+            ? `Impacto fuerte detectado (${critical.velocidad ?? 0} km/h). ¡Verifica de inmediato!`
             : isSpd
             ? `Circula a ${critical.velocidad || 0} km/h (Límite: ${critical.limite || 90} km/h).`
             : isJam
@@ -337,6 +342,8 @@ export default function Layout() {
             : `Emergencia SOS activada en unidad ${critical.placa || ''}.`;
           const unifiedTag = isSab
             ? `copai-sabotage-${critical.vehiculo_id}`
+            : isCrash
+            ? `copai-crash-${critical.vehiculo_id}`
             : isSpd
             ? `copai-speed-${critical.vehiculo_id}`
             : isJam
@@ -748,6 +755,32 @@ export default function Layout() {
         bateria_int: lastJsonMessage.bateria_int,
         bateria_porcentaje: lastJsonMessage.bateria_porcentaje,
         tipo: 'sabotaje',
+        fecha_hora: lastJsonMessage.fecha_hora || new Date().toISOString()
+      });
+      emitLiveSync({ type: 'entity_updated', entity: 'alertas', empresa_id: lastJsonMessage.empresa_id });
+    } else if (lastJsonMessage.type === 'crash_alert') {
+      dismissedAlertIdsRef.current.delete(Number(lastJsonMessage.alerta_id));
+      if (bellEnabled) {
+        siren.start();
+        try { if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate([700, 140, 700, 140, 900]); } catch {}
+        if (checkIsNativeApp() || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) {
+          showSystemNotification(
+            `💥 ¡POSIBLE CHOQUE / CAÍDA! (${lastJsonMessage.placa || 'UNIDAD'})`,
+            `Impacto fuerte detectado (${lastJsonMessage.velocidad ?? 0} km/h).`,
+            `copai-crash-${lastJsonMessage.vehiculo_id}`
+          );
+        }
+      }
+      setActiveAlert({
+        id: lastJsonMessage.alerta_id,
+        vehiculo_id: lastJsonMessage.vehiculo_id,
+        placa: lastJsonMessage.placa,
+        conductor_nombre: lastJsonMessage.conductor,
+        latitud: lastJsonMessage.latitud,
+        longitud: lastJsonMessage.longitud,
+        velocidad: lastJsonMessage.velocidad,
+        tipo: 'choque',
+        message: lastJsonMessage.message,
         fecha_hora: lastJsonMessage.fecha_hora || new Date().toISOString()
       });
       emitLiveSync({ type: 'entity_updated', entity: 'alertas', empresa_id: lastJsonMessage.empresa_id });
@@ -1275,12 +1308,15 @@ export default function Layout() {
         {/* Barra Persistente "En Seguimiento" cuando el usuario pulsó Ver Mapa o "No fui yo" */}
         {trackingAlert && !activeAlert && (() => {
           const isTrackSabotage = trackingAlert.tipo === 'sabotaje';
+          const isTrackCrash = trackingAlert.tipo === 'choque';
           const isTrackSpeed = trackingAlert.tipo === 'exceso_velocidad';
           const isTrackJammer = trackingAlert.tipo === 'jammer';
           const isTrackMov = trackingAlert.tipo === 'movimiento_resguardo';
           const isTrackUnauthIgn = trackingAlert.tipo === 'encendido_no_autorizado';
           const barColors = isTrackSabotage
             ? 'bg-orange-600 text-white'
+            : isTrackCrash
+            ? 'bg-fuchsia-600 text-white'
             : isTrackSpeed
             ? 'bg-yellow-400 text-slate-950'
             : (isTrackJammer || isTrackMov)
@@ -1328,6 +1364,8 @@ export default function Layout() {
                     En Seguimiento · {trackingAlert.placa || 'Unidad'} ·{' '}
                     {isTrackSabotage
                       ? 'Sabotaje'
+                      : isTrackCrash
+                      ? 'Posible Choque / Caída'
                       : isTrackSpeed
                       ? `Velocidad (${trackingAlert.velocidad || 0} km/h)`
                       : isTrackJammer

@@ -354,7 +354,7 @@ export default function MonitoringPage() {
       if (emergency) {
         setEmergencyVehicleId(emergency.vehiculo_id);
         if (focusEmergency) setSelectedVehicleId(emergency.vehiculo_id);
-        if (emergency.tipo === 'panico' || emergency.tipo === 'sabotaje') {
+        if (emergency.tipo === 'panico' || emergency.tipo === 'sabotaje' || emergency.tipo === 'choque') {
           siren.start();
         } else if (emergency.tipo === 'movimiento_resguardo' || emergency.tipo === 'jammer') {
           siren.startResguardoAlert();
@@ -597,6 +597,26 @@ export default function MonitoringPage() {
             longitud: lastJsonMessage.longitud,
             bateria_ext: lastJsonMessage.bateria_ext,
             tipo: 'sabotaje',
+            fecha_hora: lastJsonMessage.fecha_hora || new Date().toISOString()
+          }, ...prev];
+        });
+      } else if (lastJsonMessage.type === 'crash_alert') {
+        siren.start();
+        setEmergencyVehicleId(lastJsonMessage.vehiculo_id);
+        setSelectedVehicleId(lastJsonMessage.vehiculo_id);
+        setAlertas(prev => {
+          const exists = prev.some(a => (a.id || a.alerta_id) === (lastJsonMessage.alerta_id || lastJsonMessage.id));
+          if (exists) return prev;
+          return [{
+            id: lastJsonMessage.alerta_id,
+            alerta_id: lastJsonMessage.alerta_id,
+            vehiculo_id: lastJsonMessage.vehiculo_id,
+            placa: lastJsonMessage.placa,
+            conductor_nombre: lastJsonMessage.conductor,
+            latitud: lastJsonMessage.latitud,
+            longitud: lastJsonMessage.longitud,
+            velocidad: lastJsonMessage.velocidad,
+            tipo: 'choque',
             fecha_hora: lastJsonMessage.fecha_hora || new Date().toISOString()
           }, ...prev];
         });

@@ -95,6 +95,9 @@ def get_reporte_consolidado(
         alertas_velocidad_count = alertas_query.filter(
             models.AlertaPanico.tipo == 'exceso_velocidad'
         ).count()
+        alertas_choque_count = alertas_query.filter(
+            models.AlertaPanico.tipo == 'choque'
+        ).count()
 
         conductor_nombre = v.conductor.nombre if v.conductor else "Sin asignar"
 
@@ -107,7 +110,8 @@ def get_reporte_consolidado(
             "Alertas Pánico": alertas_panico_count,
             "Alertas Sabotaje": alertas_sabotaje_count,
             "Alertas Velocidad": alertas_velocidad_count,
-            "Total Alertas": alertas_panico_count + alertas_sabotaje_count + alertas_velocidad_count,
+            "Alertas Choque": alertas_choque_count,
+            "Total Alertas": alertas_panico_count + alertas_sabotaje_count + alertas_velocidad_count + alertas_choque_count,
         })
 
     if formato == 'excel':
