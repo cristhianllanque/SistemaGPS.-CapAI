@@ -49,6 +49,7 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
     speed_alert_info = None
     sabotage_alert_info = None
     crash_alert_info = None
+    jammer_alert_info = None
     resguardo_alerts = []
     resguardo_ignition_notice = None
 
@@ -327,46 +328,7 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
                         "target_user_ids": ign_target_users,
                     }
 
-                # 4b. Jamming nativo reportado por Teltonika (AVL ID 249 == 1) - privado por usuario
-                is_jamming = bool(r.get("jamming_detectado")) or bool(io_dict.get(249))
-                if is_jamming:
-                    for _ur, usr in active_resguardos:
-                        existing_jam = db.query(models.AlertaPanico).filter(
-                            models.AlertaPanico.vehiculo_id == vehiculo_id,
-                            models.AlertaPanico.usuario_objetivo_id == usr.id,
-                            models.AlertaPanico.estado == "pendiente",
-                            models.AlertaPanico.tipo == "jammer",
-                        ).order_by(models.AlertaPanico.fecha_hora.desc()).first()
-                        if not existing_jam:
-                            alerta_jam = models.AlertaPanico(
-                                vehiculo_id=vehiculo_id,
-                                usuario_objetivo_id=usr.id,
-                                latitud=alert_lat,
-                                longitud=alert_lng,
-                                estado="pendiente",
-                                tipo="jammer",
-                                velocidad=curr_speed,
-                                fecha_hora=ts,
-                                observaciones_atencion="Interferencia RF / posible inhibidor de señal (Jammer) detectado por GPS en Modo Resguardo.",
-                            )
-                            db.add(alerta_jam)
-                            db.flush()
-                            jam_alert_id = alerta_jam.id
-                        else:
-                            existing_jam.fecha_hora = ts
-                            jam_alert_id = existing_jam.id
-                        resguardo_alerts.append(
-                            {
-                                "alerta_id": jam_alert_id,
-                                "tipo": "jammer",
-                                "latitud": alert_lat,
-                                "longitud": alert_lng,
-                                "detalle": "Interferencia / posible inhibidor de señal (Jammer) detectado.",
-                                "target_user_id": usr.id,
-                            }
-                        )
-
-                # 4c. Movimiento/remolque real (salida del radio de 20m, velocidad >= 3 km/h con motor OFF, o Towing 246).
+                # 4b. Movimiento/remolque real (salida del radio de 20m, velocidad >= 3 km/h con motor OFF, o Towing 246).
                 # DEBE evaluarse INCLUSO si la batería principal está desconectada (ext = 0V), porque un ladrón
                 # puede cortar la batería y llevarse la unidad; solo evitamos doble alerta de inclinación en el instante
                 # exacto de desenchufar estando completamente inmóvil dentro del perímetro.
@@ -477,6 +439,49 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
                         "longitud": alert_lng,
                         "detalle": crash_obs,
                     }
+
+            # 6. Anti-Jammer RF 24/7 por defecto (Teltonika Network Jamming - AVL ID 249 == 1)
+            # Funciona siempre sin necesidad de activar el escudo y sin duplicarse; notifica a la cuenta dueña del vehículo.
+            is_jamming = bool(r.get("jamming_detectado")) or bool(io_dict.get(249))
+            if is_jamming:
+                existing_jam = db.query(models.AlertaPanico).filter(
+                    models.AlertaPanico.vehiculo_id == vehiculo_id,
+                    models.AlertaPanico.usuario_objetivo_id.is_(None),
+                    models.AlertaPanico.estado == "pendiente",
+                    models.AlertaPanico.tipo == "jammer",
+                ).order_by(models.AlertaPanico.fecha_hora.desc()).first()
+                jam_obs = "Interferencia RF / posible inhibidor de señal (Jammer) detectado por el GPS (vigilancia 24/7)."
+                if not existing_jam:
+                    alerta_jam = models.AlertaPanico(
+                        vehiculo_id=vehiculo_id,
+                        latitud=alert_lat,
+                        longitud=alert_lng,
+                        estado="pendiente",
+                        tipo="jammer",
+                        velocidad=curr_speed,
+                        fecha_hora=ts,
+                        observaciones_atencion=jam_obs,
+                    )
+                    db.add(alerta_jam)
+                    db.flush()
+                    jammer_alert_info = {
+                        "alerta_id": alerta_jam.id,
+                        "tipo": "jammer",
+                        "latitud": alert_lat,
+                        "longitud": alert_lng,
+                        "detalle": "Interferencia / posible inhibidor de señal (Jammer) detectado.",
+                    }
+                else:
+                    existing_jam.latitud = alert_lat
+                    existing_jam.longitud = alert_lng
+                    existing_jam.fecha_hora = ts
+                    jammer_alert_info = {
+                        "alerta_id": existing_jam.id,
+                        "tipo": "jammer",
+                        "latitud": alert_lat,
+                        "longitud": alert_lng,
+                        "detalle": "Interferencia / posible inhibidor de señal (Jammer) detectado.",
+                    }
                 
         has_pending_sab = db.query(models.AlertaPanico.id).filter(
             models.AlertaPanico.vehiculo_id == vehiculo_id,
@@ -494,6 +499,7 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
             "speed_alert_info": speed_alert_info,
             "sabotage_alert_info": sabotage_alert_info,
             "crash_alert_info": crash_alert_info,
+            "jammer_alert_info": jammer_alert_info,
             "resguardo_alerts": resguardo_alerts,
             "resguardo_alert_info": resguardo_alerts[-1] if resguardo_alerts else None,
             "resguardo_ignition_notice": resguardo_ignition_notice,
@@ -646,6 +652,7 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
                         speed_alert_info = update["speed_alert_info"]
                         sabotage_alert_info = update["sabotage_alert_info"]
                         crash_alert_info = update.get("crash_alert_info")
+                        jammer_alert_info = update.get("jammer_alert_info")
                         resguardo_alerts = update.get("resguardo_alerts") or []
                         resguardo_ignition_notice = update.get("resguardo_ignition_notice")
                         broadcast_msg = {
@@ -758,6 +765,33 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
                                     f"Impacto fuerte detectado en unidad {placa} ({conductor}) a {crash_alert_info['velocidad']} km/h. ¡Toque para ver ubicación exacta!",
                                     "/monitoreo",
                                     f"copai-crash-{vehiculo_id}",
+                                )
+                            )
+
+                        if jammer_alert_info:
+                            await manager.broadcast_flota(
+                                empresa_id,
+                                {
+                                    "type": "resguardo_alert",
+                                    "alerta_id": jammer_alert_info["alerta_id"],
+                                    "vehiculo_id": vehiculo_id,
+                                    "placa": placa,
+                                    "conductor": conductor,
+                                    "latitud": jammer_alert_info["latitud"],
+                                    "longitud": jammer_alert_info["longitud"],
+                                    "tipo": "jammer",
+                                    "fecha_hora": latest_record["timestamp"],
+                                    "message": jammer_alert_info["detalle"],
+                                },
+                            )
+                            asyncio.create_task(
+                                run_in_thread(
+                                    send_web_push_sync,
+                                    empresa_id,
+                                    f"🟣 ¡POSIBLE JAMMER DETECTADO! ({placa})",
+                                    f"{jammer_alert_info['detalle']} Unidad {placa}. ¡Toque para ver ubicación!",
+                                    "/monitoreo?resguardo_alert=1",
+                                    f"copai-jammer-{vehiculo_id}",
                                 )
                             )
 

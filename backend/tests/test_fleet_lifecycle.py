@@ -512,22 +512,22 @@ class TestFleetLifecycle(unittest.TestCase):
         self.assertEqual(saved_tow["resguardo_alert_info"]["tipo"], "movimiento_resguardo")
         self.assertEqual(saved_tow["resguardo_alert_info"]["target_user_id"], user_a.id)
 
-        # 3) Interferencia / Jammer (AVL 249) -> alerta SOLO para user_a
-        jam_rec = self.record(now + timedelta(seconds=30), satellites=10, latitude=-15.4980, longitude=-70.1330)
-        jam_rec["jamming_detectado"] = True
-        saved_jam = tcp_listener.save_records_to_db(self.device_id, self.imei, [jam_rec])
-        self.assertIsNotNone(saved_jam["resguardo_alert_info"])
-        self.assertEqual(saved_jam["resguardo_alert_info"]["tipo"], "jammer")
-        self.assertEqual(saved_jam["resguardo_alert_info"]["target_user_id"], user_a.id)
-
-        # Aislamiento en polling HTTP: solo user_a ve sus alertas privadas de resguardo; user_b y superadmin NO ven ninguna
+        # Aislamiento en polling HTTP: solo user_a ve su alerta privada de movimiento_resguardo; user_b y superadmin NO la ven
         from app.api import alertas as alertas_api
         pending_a = alertas_api.get_alertas_pendientes(None, None, self.db, user_a)
         pending_b = alertas_api.get_alertas_pendientes(None, None, self.db, user_b)
         pending_sa = alertas_api.get_alertas_pendientes(None, self.origin.id, self.db, superadmin_u)
-        self.assertEqual({a.tipo for a in pending_a}, {"movimiento_resguardo", "jammer"})
+        self.assertEqual({a.tipo for a in pending_a}, {"movimiento_resguardo"})
         self.assertEqual(pending_b, [])
         self.assertEqual(pending_sa, [])
+
+        # 3) Interferencia / Jammer RF (AVL 249) -> funciona 24/7 para la cuenta dueña (incluso sin escudo), sin duplicar
+        jam_rec = self.record(now + timedelta(seconds=30), satellites=10, latitude=-15.4980, longitude=-70.1330)
+        jam_rec["jamming_detectado"] = True
+        saved_jam = tcp_listener.save_records_to_db(self.device_id, self.imei, [jam_rec])
+        self.assertIsNotNone(saved_jam["jammer_alert_info"])
+        self.assertEqual(saved_jam["jammer_alert_info"]["tipo"], "jammer")
+        self.assertIsNone(saved_jam["resguardo_alert_info"])
 
         # 4) Si superadmin desactiva SU propio escudo, NO desactiva el de user_a
         vehiculos.toggle_modo_resguardo(self.first.id, schemas.VehiculoResguardoToggle(activo=False), self.db, superadmin_u)
