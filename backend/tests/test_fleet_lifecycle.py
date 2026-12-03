@@ -453,52 +453,91 @@ class TestFleetLifecycle(unittest.TestCase):
 
     def test_modo_resguardo_detects_ignition_notice_movement_geofence_and_jammer(self):
         self.link(self.first)
+        user_a = models.Usuario(
+            nombre="Usuario A", email="usera@flota.com", rol="operador",
+            empresa=self.origin, password_hash="x", activo=True,
+        )
+        user_b = models.Usuario(
+            nombre="Usuario B", email="userb@flota.com", rol="operador",
+            empresa=self.origin, password_hash="x", activo=True,
+        )
+        superadmin_u = models.Usuario(
+            nombre="Superadmin Real", email="sa_resg@copai.com", rol="superadmin",
+            empresa=None, password_hash="x", activo=True,
+        )
+        self.db.add_all([user_a, user_b, superadmin_u])
+        self.db.commit()
+
         now = datetime.utcnow()
-        # Guardar posición inicial estacionado
+        # Guardar posición inicial estacionado (motor apagado)
         tcp_listener.save_records_to_db(
             self.device_id,
             self.imei,
             [self.record(now, satellites=10, latitude=-15.4980, longitude=-70.1330)],
         )
 
-        # Activar Modo Resguardo (radio 50m)
+        # SOLO user_a activa Modo Resguardo (radio 50m)
         res_on = vehiculos.toggle_modo_resguardo(
             self.first.id,
             schemas.VehiculoResguardoToggle(activo=True, radio_m=50),
             self.db,
-            self.admin,
+            user_a,
         )
         self.assertTrue(res_on["modo_resguardo"])
         self.assertAlmostEqual(res_on["resguardo_lat"], -15.4980, places=4)
 
-        # 1) Encendido de motor en el mismo lugar -> notificación simple (sin alerta crítica de movimiento)
+        # Aislamiento estricto por usuario: user_b y superadmin siguen viendo modo_resguardo = False
+        list_a = vehiculos.list_vehiculos(None, None, None, self.db, user_a)
+        list_b = vehiculos.list_vehiculos(None, None, None, self.db, user_b)
+        list_sa = vehiculos.list_vehiculos(None, None, self.origin.id, self.db, superadmin_u)
+        self.assertTrue(next(v for v in list_a if v.id == self.first.id).modo_resguardo)
+        self.assertFalse(next(v for v in list_b if v.id == self.first.id).modo_resguardo)
+        self.assertFalse(next(v for v in list_sa if v.id == self.first.id).modo_resguardo)
+
+        # 1) Encendido de motor -> notificación simple SOLO para user_a (ni user_b ni superadmin)
         ign_rec = self.record(now + timedelta(seconds=10), satellites=10, latitude=-15.4980, longitude=-70.1330)
         ign_rec["ignicion"] = True
         saved_ign = tcp_listener.save_records_to_db(self.device_id, self.imei, [ign_rec])
         self.assertIsNotNone(saved_ign["resguardo_ignition_notice"])
+        self.assertEqual(saved_ign["resguardo_ignition_notice"]["target_user_ids"], [user_a.id])
         self.assertIsNone(saved_ign["resguardo_alert_info"])
 
-        # 2) Movimiento / remolque con motor apagado (Towing AVL 246) -> alerta crítica movimiento_resguardo
+        # 2) Movimiento / remolque con motor apagado (Towing AVL 246) -> alerta SOLO para user_a
         tow_rec = self.record(now + timedelta(seconds=20), satellites=10, latitude=-15.4980, longitude=-70.1330)
         tow_rec["ignicion"] = False
         tow_rec["remolque_towing"] = True
         saved_tow = tcp_listener.save_records_to_db(self.device_id, self.imei, [tow_rec])
         self.assertIsNotNone(saved_tow["resguardo_alert_info"])
         self.assertEqual(saved_tow["resguardo_alert_info"]["tipo"], "movimiento_resguardo")
+        self.assertEqual(saved_tow["resguardo_alert_info"]["target_user_id"], user_a.id)
 
-        # 3) Interferencia / Jammer (AVL 249) -> alerta crítica jammer
+        # 3) Interferencia / Jammer (AVL 249) -> alerta SOLO para user_a
         jam_rec = self.record(now + timedelta(seconds=30), satellites=10, latitude=-15.4980, longitude=-70.1330)
         jam_rec["jamming_detectado"] = True
         saved_jam = tcp_listener.save_records_to_db(self.device_id, self.imei, [jam_rec])
         self.assertIsNotNone(saved_jam["resguardo_alert_info"])
         self.assertEqual(saved_jam["resguardo_alert_info"]["tipo"], "jammer")
+        self.assertEqual(saved_jam["resguardo_alert_info"]["target_user_id"], user_a.id)
 
-        # 4) Desactivar Modo Resguardo -> deja de generar eventos de resguardo
+        # Aislamiento en polling HTTP: solo user_a ve sus alertas privadas de resguardo; user_b y superadmin NO ven ninguna
+        from app.api import alertas as alertas_api
+        pending_a = alertas_api.get_alertas_pendientes(None, None, self.db, user_a)
+        pending_b = alertas_api.get_alertas_pendientes(None, None, self.db, user_b)
+        pending_sa = alertas_api.get_alertas_pendientes(None, self.origin.id, self.db, superadmin_u)
+        self.assertEqual({a.tipo for a in pending_a}, {"movimiento_resguardo", "jammer"})
+        self.assertEqual(pending_b, [])
+        self.assertEqual(pending_sa, [])
+
+        # 4) Si superadmin desactiva SU propio escudo, NO desactiva el de user_a
+        vehiculos.toggle_modo_resguardo(self.first.id, schemas.VehiculoResguardoToggle(activo=False), self.db, superadmin_u)
+        self.assertTrue(next(v for v in vehiculos.list_vehiculos(None, None, None, self.db, user_a) if v.id == self.first.id).modo_resguardo)
+
+        # 5) Cuando user_a desactiva su escudo -> deja de recibir eventos de resguardo
         res_off = vehiculos.toggle_modo_resguardo(
             self.first.id,
             schemas.VehiculoResguardoToggle(activo=False),
             self.db,
-            self.admin,
+            user_a,
         )
         self.assertFalse(res_off["modo_resguardo"])
         after_off = self.record(now + timedelta(seconds=40), satellites=10, latitude=-15.5050, longitude=-70.1400)
@@ -506,3 +545,10 @@ class TestFleetLifecycle(unittest.TestCase):
         saved_off = tcp_listener.save_records_to_db(self.device_id, self.imei, [after_off])
         self.assertIsNone(saved_off["resguardo_ignition_notice"])
         self.assertIsNone(saved_off["resguardo_alert_info"])
+
+        # 6) Si user_b activa el escudo cuando el motor YA estaba encendido -> CERO falso aviso de encendido
+        vehiculos.toggle_modo_resguardo(self.first.id, schemas.VehiculoResguardoToggle(activo=True), self.db, user_b)
+        still_on = self.record(now + timedelta(seconds=50), satellites=10, latitude=-15.5050, longitude=-70.1400)
+        still_on["ignicion"] = True
+        saved_still_on = tcp_listener.save_records_to_db(self.device_id, self.imei, [still_on])
+        self.assertIsNone(saved_still_on["resguardo_ignition_notice"])

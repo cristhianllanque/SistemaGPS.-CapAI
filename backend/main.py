@@ -51,6 +51,10 @@ def ensure_subscription_columns():
                     conn.execute(text("ALTER TABLE dispositivos ADD COLUMN apn_sim VARCHAR(100) NULL"))
                 if engine.dialect.name in {"mysql", "mariadb"}:
                     conn.execute(text("ALTER TABLE dispositivos MODIFY COLUMN numero_sim VARCHAR(30) NULL"))
+            if "alertas_panico" in tables:
+                acols = {c["name"] for c in inspector.get_columns("alertas_panico")}
+                if "usuario_objetivo_id" not in acols:
+                    conn.execute(text("ALTER TABLE alertas_panico ADD COLUMN usuario_objetivo_id INT NULL"))
     except Exception as exc:
         print(f"[DB MIGRATION WARN] ensure_subscription_columns: {exc}", flush=True)
 
@@ -99,10 +103,10 @@ async def maintenance_cleanup_loop():
 
 def check_resguardo_signal_loss_sync():
     """
-    Vigilante Anti-Jammer en el servidor:
-    Revisa únicamente vehículos con Modo Resguardo activo cuyo GPS estaba reportando en línea
-    y perdió señal súbitamente por más de 6 minutos (ventana 6 a 30 min para no re-alertar equipos
-    que ya estaban apagados desde días atrás).
+    Vigilante Anti-Jammer en el servidor (100% aislado por usuario):
+    Revisa únicamente los registros activos en `usuario_resguardos` cuyo GPS estaba en línea
+    y perdió señal súbitamente por más de 6 minutos (ventana 6 a 30 min), notificando
+    EXCLUSIVAMENTE al usuario dueño de ese escudo.
     """
     from app.services.push_service import send_web_push_sync
 
@@ -110,70 +114,85 @@ def check_resguardo_signal_loss_sync():
     alerts_to_notify = []
     try:
         with SessionLocal() as db:
-            armed_vehicles = (
-                db.query(models.Vehiculo)
+            armed_rows = (
+                db.query(models.UsuarioResguardo, models.Vehiculo, models.Usuario)
+                .join(models.Vehiculo, models.UsuarioResguardo.vehiculo_id == models.Vehiculo.id)
+                .join(models.Usuario, models.UsuarioResguardo.usuario_id == models.Usuario.id)
                 .filter(
+                    models.UsuarioResguardo.activo == True,
                     models.Vehiculo.activo == True,
-                    models.Vehiculo.modo_resguardo == True,
                     models.Vehiculo.dispositivo_id.isnot(None),
+                    models.Usuario.activo == True,
                 )
                 .all()
             )
-            for v in armed_vehicles:
+            by_vehicle = {}
+            for ur, v, u in armed_rows:
+                by_vehicle.setdefault(v.id, {"vehiculo": v, "entries": []})["entries"].append((ur, u))
+
+            for _vid, bundle in by_vehicle.items():
+                v = bundle["vehiculo"]
                 dev = v.dispositivo
                 if not dev or not dev.activo or not dev.ultima_conexion:
-                    continue
-                # Solo evaluar si el dispositivo reportó después de (o poco antes de) activar el Modo Resguardo
-                armed_at = v.resguardo_activado_at or now_utc
-                if dev.ultima_conexion < (armed_at - timedelta(minutes=10)):
                     continue
                 offline_secs = (now_utc - dev.ultima_conexion).total_seconds()
                 if offline_secs < 360 or offline_secs > 1800:
                     continue
 
-                # Evitar duplicados si ya existe una alerta 'jammer' pendiente o atendida tras activar el resguardo
-                existing = (
-                    db.query(models.AlertaPanico)
-                    .filter(
-                        models.AlertaPanico.vehiculo_id == v.id,
-                        models.AlertaPanico.tipo == "jammer",
-                        models.AlertaPanico.fecha_hora >= armed_at,
-                    )
-                    .first()
-                )
-                if existing:
+                eligible = [
+                    (ur, u)
+                    for ur, u in bundle["entries"]
+                    if dev.ultima_conexion >= ((ur.activado_at or now_utc) - timedelta(minutes=10))
+                ]
+                if not eligible:
                     continue
 
-                lat = v.resguardo_lat or 0.0
-                lng = v.resguardo_lng or 0.0
-                obs = (
-                    f"Pérdida súbita de señal GPS/4G ({int(offline_secs // 60)} min sin respuesta) "
-                    f"durante Modo Resguardo. Posible inhibidor de señal (Jammer) o zona blindada."
-                )
-                alerta = models.AlertaPanico(
-                    vehiculo_id=v.id,
-                    latitud=lat,
-                    longitud=lng,
-                    estado="pendiente",
-                    tipo="jammer",
-                    fecha_hora=now_utc,
-                    observaciones_atencion=obs,
-                )
-                db.add(alerta)
-                db.flush()
-                alerts_to_notify.append(
-                    {
-                        "alerta_id": alerta.id,
-                        "empresa_id": v.empresa_id,
-                        "vehiculo_id": v.id,
-                        "placa": v.placa,
-                        "conductor": v.conductor.nombre if v.conductor else "Titular / Unidad",
-                        "latitud": lat,
-                        "longitud": lng,
-                        "fecha_hora": now_utc.isoformat() + "Z",
-                        "offline_mins": int(offline_secs // 60),
-                    }
-                )
+                for ur, u in eligible:
+                    existing = (
+                        db.query(models.AlertaPanico)
+                        .filter(
+                            models.AlertaPanico.vehiculo_id == v.id,
+                            models.AlertaPanico.usuario_objetivo_id == u.id,
+                            models.AlertaPanico.tipo == "jammer",
+                            models.AlertaPanico.fecha_hora >= (ur.activado_at or now_utc),
+                        )
+                        .first()
+                    )
+                    if existing:
+                        continue
+
+                    lat = ur.lat or 0.0
+                    lng = ur.lng or 0.0
+                    obs = (
+                        f"Pérdida súbita de señal GPS/4G ({int(offline_secs // 60)} min sin respuesta) "
+                        f"durante Modo Resguardo. Posible inhibidor de señal (Jammer) o zona blindada."
+                    )
+                    alerta = models.AlertaPanico(
+                        vehiculo_id=v.id,
+                        usuario_objetivo_id=u.id,
+                        latitud=lat,
+                        longitud=lng,
+                        estado="pendiente",
+                        tipo="jammer",
+                        fecha_hora=now_utc,
+                        observaciones_atencion=obs,
+                    )
+                    db.add(alerta)
+                    db.flush()
+                    alerts_to_notify.append(
+                        {
+                            "alerta_id": alerta.id,
+                            "empresa_id": v.empresa_id,
+                            "vehiculo_id": v.id,
+                            "placa": v.placa,
+                            "conductor": v.conductor.nombre if v.conductor else "Titular / Unidad",
+                            "latitud": lat,
+                            "longitud": lng,
+                            "fecha_hora": now_utc.isoformat() + "Z",
+                            "offline_mins": int(offline_secs // 60),
+                            "target_user_id": u.id,
+                        }
+                    )
             if alerts_to_notify:
                 db.commit()
     except Exception as exc:
@@ -181,8 +200,9 @@ def check_resguardo_signal_loss_sync():
         return
 
     for item in alerts_to_notify:
-        manager.notify_sync(
-            item["empresa_id"],
+        uid = item["target_user_id"]
+        manager.notify_user_sync(
+            uid,
             {
                 "type": "resguardo_alert",
                 "alerta_id": item["alerta_id"],
@@ -202,6 +222,7 @@ def check_resguardo_signal_loss_sync():
             body=f"Pérdida súbita de señal ({item['offline_mins']} min) en Modo Resguardo. Verifica tu unidad de inmediato.",
             url="/monitoreo",
             tag=f"copai-jammer-{item['vehiculo_id']}",
+            target_user_id=uid,
         )
 
 

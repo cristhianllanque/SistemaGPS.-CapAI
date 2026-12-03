@@ -539,9 +539,9 @@ export default function LiveMap({
         </div>
       )}
 
-      {/* Floating Emergency Status Banner */}
+      {/* Floating Emergency Status Banner (En PC va abajo-centro para nunca tapar Límite de velocidad) */}
       {emergencyVehicleId && trackedVehicle && !isRouteActive && (
-        <div className="absolute top-16 md:top-4 left-1/2 -translate-x-1/2 z-[1000] bg-red-600 text-white px-3.5 sm:px-5 py-2 sm:py-2.5 rounded-full shadow-2xl flex items-center gap-2 sm:gap-3 border-2 border-white animate-pulse max-w-[94vw]">
+        <div className="absolute top-16 md:top-auto md:bottom-5 left-1/2 -translate-x-1/2 z-[1000] bg-red-600 text-white px-3.5 sm:px-5 py-2 sm:py-2.5 rounded-full shadow-2xl flex items-center gap-2 sm:gap-3 border-2 border-white animate-pulse max-w-[94vw]">
           <AlertTriangle size={17} className="animate-bounce shrink-0" />
           <span className="font-bold text-xs sm:text-sm tracking-wide truncate">
             EMERGENCIA: {trackedVehicle.placa}
@@ -567,9 +567,9 @@ export default function LiveMap({
         </div>
       )}
 
-      {/* Floating Normal Follow Banner */}
+      {/* Floating Normal Follow Banner (En PC va abajo-centro para nunca superponerse con Límite ni avisos superiores) */}
       {!emergencyVehicleId && selectedVehicleId && trackedVehicle && !isRouteActive && (
-        <div className="absolute top-16 md:top-4 left-1/2 -translate-x-1/2 z-[1000] bg-slate-900/90 backdrop-blur-sm text-white px-3.5 sm:px-4 py-1.5 sm:py-2 rounded-full shadow-xl flex items-center gap-2 sm:gap-3 border border-slate-700 text-xs sm:text-sm max-w-[94vw]">
+        <div className="absolute top-16 md:top-auto md:bottom-5 left-1/2 -translate-x-1/2 z-[1000] bg-slate-900/90 backdrop-blur-sm text-white px-3.5 sm:px-4 py-1.5 sm:py-2 rounded-full shadow-xl flex items-center gap-2 sm:gap-3 border border-slate-700 text-xs sm:text-sm max-w-[94vw]">
           <Navigation size={14} className="text-blue-400 shrink-0" />
           <span className="truncate">Siguiendo: <strong>{trackedVehicle.placa}</strong></span>
           <ResguardoButton vehiculo={trackedVehicle} size="sm" darkSurface />

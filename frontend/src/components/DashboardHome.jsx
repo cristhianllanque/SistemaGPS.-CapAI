@@ -42,12 +42,7 @@ export default function DashboardHome() {
   const [dispositivosSim, setDispositivosSim] = useState([]);
   const [misVehiculos, setMisVehiculos] = useState(() => {
     try {
-      const fleetCache = localStorage.getItem(`copai_last_fleet_v2_${empresa?.id || 'global'}_0`);
-      if (fleetCache) {
-        const parsed = JSON.parse(fleetCache);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-      const dashCache = localStorage.getItem(`copai_dash_veh_${empresa?.id || 0}`);
+      const dashCache = localStorage.getItem(`copai_dash_veh_${usuario?.id || 'anon'}_${empresa?.id || 0}`);
       if (dashCache) {
         const parsed = JSON.parse(dashCache);
         if (Array.isArray(parsed)) return parsed;
@@ -90,7 +85,7 @@ export default function DashboardHome() {
             if (Array.isArray(vehRes?.data)) {
               setMisVehiculos(vehRes.data);
               try {
-                localStorage.setItem(`copai_dash_veh_${empresa?.id || 0}`, JSON.stringify(vehRes.data));
+                localStorage.setItem(`copai_dash_veh_${usuario?.id || 'anon'}_${empresa?.id || 0}`, JSON.stringify(vehRes.data));
               } catch {}
             }
           })

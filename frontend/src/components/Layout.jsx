@@ -780,16 +780,16 @@ export default function Layout() {
         />
       )}
 
-      {/* Toast Compacto de Confirmación de Notificaciones */}
+      {/* Toast Compacto de Confirmación de Notificaciones (en PC esquina superior derecha, libre de controles del mapa) */}
       {pushToast && (
-        <div className="fixed top-14 md:top-4 left-1/2 -translate-x-1/2 z-[150] bg-slate-900/95 text-white border border-slate-700 px-3.5 py-1.5 rounded-full shadow-xl text-[11px] font-semibold flex items-center gap-2 max-w-[88vw] text-center animate-in fade-in">
+        <div className="fixed top-14 md:top-4 left-1/2 -translate-x-1/2 md:left-auto md:translate-x-0 md:right-5 z-[150] bg-slate-900/95 text-white border border-slate-700 px-3.5 py-1.5 rounded-full shadow-xl text-[11px] font-semibold flex items-center gap-2 max-w-[88vw] text-center animate-in fade-in">
           <span className="truncate">{pushToast}</span>
         </div>
       )}
 
-      {/* Aviso Simple (sin sirena) cuando el vehículo es encendido en Modo Resguardo */}
+      {/* Aviso Simple (sin sirena) cuando el vehículo es encendido en Modo Resguardo (en PC esquina superior derecha, cero choque con Límite o Siguiendo) */}
       {ignitionNotice && (
-        <div className="fixed top-16 md:top-5 left-1/2 -translate-x-1/2 z-[160] bg-slate-900/95 text-white border border-indigo-400/60 px-3.5 py-2.5 rounded-2xl shadow-2xl flex items-center gap-3 max-w-[92vw] sm:max-w-md animate-in fade-in">
+        <div className="fixed top-16 md:top-4 left-1/2 -translate-x-1/2 md:left-auto md:translate-x-0 md:right-5 z-[160] bg-slate-900/95 text-white border border-indigo-400/60 px-3.5 py-2.5 rounded-2xl shadow-2xl flex items-center gap-3 max-w-[92vw] sm:max-w-md animate-in fade-in">
           <div className="w-8 h-8 rounded-xl bg-indigo-500/25 text-indigo-300 flex items-center justify-center flex-shrink-0">
             <Shield size={16} />
           </div>

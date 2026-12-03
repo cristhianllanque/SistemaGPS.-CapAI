@@ -35,7 +35,7 @@ from app.services.gps_assignments import notify_vehicle_change, set_vehicle_devi
 router = APIRouter()
 
 
-def _vehiculos_con_telemetria(query, db: Session):
+def _vehiculos_con_telemetria(query, db: Session, user_id: Optional[int] = None):
     from app.services.tcp_listener import LATEST_LIVE_TELEMETRY
     lectura = models.LecturaGPS
     vehiculo = models.Vehiculo
@@ -56,10 +56,26 @@ def _vehiculos_con_telemetria(query, db: Session):
         models.AlertaPanico.tipo.in_(["sabotaje", "panico"]),
     ).all()) if all_vehicle_ids else set()
 
+    # Modo Resguardo 100% individual por usuario autenticado (jamás compartido entre usuarios ni con superadmin)
+    user_resguardos = {}
+    if user_id is not None and all_vehicle_ids:
+        for r in db.query(models.UsuarioResguardo).filter(
+            models.UsuarioResguardo.usuario_id == user_id,
+            models.UsuarioResguardo.vehiculo_id.in_(all_vehicle_ids),
+        ).all():
+            user_resguardos[r.vehiculo_id] = r
+
     now = datetime.utcnow()
     result = []
     for vehicle, last in rows:
         data = schemas.VehiculoOut.model_validate(vehicle)
+        my_resg = user_resguardos.get(vehicle.id)
+        is_my_resg_on = bool(my_resg and my_resg.activo)
+        data.modo_resguardo = is_my_resg_on
+        data.resguardo_lat = my_resg.lat if is_my_resg_on else None
+        data.resguardo_lng = my_resg.lng if is_my_resg_on else None
+        data.resguardo_radio_m = (my_resg.radio_m or 50) if my_resg else 50
+        data.resguardo_activado_at = my_resg.activado_at if is_my_resg_on else None
         if vehicle.empresa:
             data.empresa_nombre = vehicle.empresa.nombre
             data.empresa_limite_velocidad = vehicle.empresa.limite_velocidad or 90
@@ -151,7 +167,7 @@ def list_vehiculos(
         query = query.filter(models.Vehiculo.estado == estado)
     if search:
         query = query.filter(models.Vehiculo.placa.contains(search))
-    return _vehiculos_con_telemetria(query.order_by(models.Vehiculo.created_at.desc()), db)
+    return _vehiculos_con_telemetria(query.order_by(models.Vehiculo.created_at.desc()), db, current_user.id)
 
 
 @router.get("/{vehiculo_id}", response_model=schemas.VehiculoOut)
@@ -163,7 +179,7 @@ def get_vehiculo(
     query = db.query(models.Vehiculo).filter(models.Vehiculo.id == vehiculo_id)
     if current_user.rol != "superadmin":
         query = query.filter(models.Vehiculo.empresa_id == current_user.empresa_id)
-    rows = _vehiculos_con_telemetria(query, db)
+    rows = _vehiculos_con_telemetria(query, db, current_user.id)
     if not rows:
         raise HTTPException(404, "Vehículo no encontrado")
     return rows[0]
@@ -474,9 +490,9 @@ def toggle_modo_resguardo(
     current_user: models.Usuario = Depends(get_current_user),
 ):
     """
-    Activa o desactiva el Modo Resguardo (Parqueo Seguro) para un vehículo.
-    Al activar, congela el punto de estacionamiento (geocerca automática de 50m)
-    y habilita la vigilancia de encendido, movimiento/remolque con motor apagado y Jammer.
+    Activa o desactiva el Modo Resguardo EXCLUSIVAMENTE para el usuario autenticado actual.
+    Cada usuario (cliente, familiar, operador o superadmin) controla su propio escudo
+    de forma 100% independiente sin afectar jamás a ningún otro usuario.
     """
     vehiculo = db.query(models.Vehiculo).filter(models.Vehiculo.id == vehiculo_id, models.Vehiculo.activo == True).first()
     if not vehiculo:
@@ -485,19 +501,26 @@ def toggle_modo_resguardo(
         raise HTTPException(status_code=403, detail="No tienes permisos sobre este vehículo")
 
     now_utc = datetime.utcnow()
+    entry = db.query(models.UsuarioResguardo).filter(
+        models.UsuarioResguardo.usuario_id == current_user.id,
+        models.UsuarioResguardo.vehiculo_id == vehiculo.id,
+    ).first()
+
     if payload.activo:
         from app.services.tcp_listener import LATEST_LIVE_TELEMETRY
         lat = None
         lng = None
+        current_ign = False
         if vehiculo.dispositivo_id:
             live_mem = LATEST_LIVE_TELEMETRY.get((vehiculo.id, vehiculo.dispositivo_id)) or {}
             c_lat = live_mem.get("latitud")
             c_lng = live_mem.get("longitud")
+            current_ign = bool(live_mem.get("ignicion"))
             if c_lat is not None and c_lng is not None and (c_lat != 0 or c_lng != 0):
                 lat, lng = float(c_lat), float(c_lng)
         if lat is None or lng is None:
             last_lec = (
-                db.query(models.LecturaGPS.latitud, models.LecturaGPS.longitud)
+                db.query(models.LecturaGPS.latitud, models.LecturaGPS.longitud, models.LecturaGPS.ignicion)
                 .filter(
                     models.LecturaGPS.vehiculo_id == vehiculo.id,
                     (models.LecturaGPS.latitud != 0) | (models.LecturaGPS.longitud != 0),
@@ -507,58 +530,58 @@ def toggle_modo_resguardo(
             )
             if last_lec:
                 lat, lng = float(last_lec[0]), float(last_lec[1])
+                if not vehiculo.dispositivo_id or not LATEST_LIVE_TELEMETRY.get((vehiculo.id, vehiculo.dispositivo_id)):
+                    current_ign = bool(last_lec[2])
 
-        vehiculo.modo_resguardo = True
-        vehiculo.resguardo_lat = lat
-        vehiculo.resguardo_lng = lng
-        vehiculo.resguardo_radio_m = payload.radio_m or 50
-        vehiculo.resguardo_activado_at = now_utc
+        if not entry:
+            entry = models.UsuarioResguardo(
+                usuario_id=current_user.id,
+                vehiculo_id=vehiculo.id,
+            )
+            db.add(entry)
+        entry.activo = True
+        entry.lat = lat
+        entry.lng = lng
+        entry.radio_m = payload.radio_m or 50
+        entry.ignicion_al_activar = current_ign
+        entry.activado_at = now_utc
     else:
-        vehiculo.modo_resguardo = False
-        vehiculo.resguardo_activado_at = None
+        if entry:
+            entry.activo = False
+            entry.activado_at = None
 
     db.commit()
-    db.refresh(vehiculo)
+    if entry:
+        db.refresh(entry)
 
     try:
         from app.services.tcp_listener import RESGUARDO_IGNITION_NOTIFIED_AT
-        RESGUARDO_IGNITION_NOTIFIED_AT.pop(vehiculo.id, None)
+        RESGUARDO_IGNITION_NOTIFIED_AT.pop((current_user.id, vehiculo.id), None)
     except Exception:
         pass
 
-    manager.notify_sync(
-        vehiculo.empresa_id,
-        {
-            "type": "resguardo_updated",
-            "entity": "vehiculos",
-            "vehiculo_id": vehiculo.id,
-            "placa": vehiculo.placa,
-            "modo_resguardo": bool(vehiculo.modo_resguardo),
-            "resguardo_lat": vehiculo.resguardo_lat,
-            "resguardo_lng": vehiculo.resguardo_lng,
-            "resguardo_radio_m": vehiculo.resguardo_radio_m or 50,
-            "resguardo_activado_at": (
-                vehiculo.resguardo_activado_at.isoformat() + "Z"
-                if vehiculo.resguardo_activado_at
-                else None
-            ),
-        },
-    )
-
-    return {
-        "status": "ok",
+    is_active = bool(entry and entry.activo)
+    payload_out = {
+        "type": "resguardo_updated",
+        "entity": "vehiculos",
         "vehiculo_id": vehiculo.id,
         "placa": vehiculo.placa,
-        "modo_resguardo": bool(vehiculo.modo_resguardo),
-        "resguardo_lat": vehiculo.resguardo_lat,
-        "resguardo_lng": vehiculo.resguardo_lng,
-        "resguardo_radio_m": vehiculo.resguardo_radio_m or 50,
+        "modo_resguardo": is_active,
+        "resguardo_lat": entry.lat if is_active else None,
+        "resguardo_lng": entry.lng if is_active else None,
+        "resguardo_radio_m": (entry.radio_m or 50) if entry else 50,
         "resguardo_activado_at": (
-            vehiculo.resguardo_activado_at.isoformat() + "Z"
-            if vehiculo.resguardo_activado_at
+            entry.activado_at.isoformat() + "Z"
+            if (is_active and entry.activado_at)
             else None
         ),
     }
+
+    # Sincronizar ÚNICAMENTE las sesiones abiertas de ESTE usuario (nunca molestar a otros usuarios ni al superadmin)
+    if current_user.id is not None:
+        manager.notify_user_sync(current_user.id, payload_out)
+
+    return {"status": "ok", **payload_out}
 
 
 @router.get("/{vehiculo_id}/historial", response_model=schemas.HistorialResponse)

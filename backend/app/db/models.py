@@ -156,6 +156,7 @@ class AlertaPanico(Base):
     tipo = Column(String(50), default='panico')
     velocidad = Column(SmallInteger, nullable=True)
     fecha_hora = Column(DateTime, default=datetime.utcnow, index=True)
+    usuario_objetivo_id = Column(Integer, ForeignKey("usuarios.id"), nullable=True, index=True)
     usuario_atendio_id = Column(Integer, ForeignKey("usuarios.id"), nullable=True)
     observaciones_atencion = Column(Text, nullable=True)
     fecha_atencion = Column(DateTime, nullable=True)
@@ -165,7 +166,28 @@ class AlertaPanico(Base):
     )
 
     vehiculo = relationship("Vehiculo", back_populates="alertas")
-    usuario_atendio = relationship("Usuario")
+    usuario_atendio = relationship("Usuario", foreign_keys=[usuario_atendio_id])
+
+
+class UsuarioResguardo(Base):
+    """Estado independiente de Modo Resguardo por cada usuario individual y vehículo (aislamiento estricto por usuario)."""
+    __tablename__ = "usuario_resguardos"
+    id = Column(Integer, primary_key=True, index=True)
+    usuario_id = Column(Integer, ForeignKey("usuarios.id"), nullable=False, index=True)
+    vehiculo_id = Column(Integer, ForeignKey("vehiculos.id"), nullable=False, index=True)
+    activo = Column(Boolean, default=True, nullable=False)
+    lat = Column(Float, nullable=True)
+    lng = Column(Float, nullable=True)
+    radio_m = Column(Integer, default=50)
+    ignicion_al_activar = Column(Boolean, default=False)
+    activado_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        Index("ix_usuario_resguardo_user_veh", "usuario_id", "vehiculo_id", unique=True),
+    )
+
+    usuario = relationship("Usuario")
+    vehiculo = relationship("Vehiculo")
 
 
 class PushSubscription(Base):

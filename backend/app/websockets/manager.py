@@ -152,6 +152,22 @@ class ConnectionManager:
         except Exception as exc:
             logger.warning(f"No se pudo emitir evento WS en vivo: {exc}")
 
+    async def broadcast_to_user(self, user_id: int, message: dict):
+        """Envía un mensaje WebSocket EXCLUSIVAMENTE a las sesiones activas de un usuario específico (aislamiento total)."""
+        targets = [ws for ws, uid in list(self.connection_users.items()) if uid is not None and int(uid) == int(user_id)]
+        dead = []
+        for ws in targets:
+            try:
+                await ws.send_json(dict(message))
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            self.disconnect(ws, self.connection_empresas.get(ws, 0))
+
+    def notify_user_sync(self, user_id: int, message: dict):
+        """Puente síncrono para enviar un evento WebSocket únicamente a un usuario individual."""
+        self._schedule_coro(self.broadcast_to_user(user_id, message))
+
     async def broadcast_to_empresa(self, empresa_id: int, message: dict):
         await self.broadcast_flota(empresa_id, message)
 

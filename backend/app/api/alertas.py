@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 from typing import List, Optional
 from datetime import datetime, timezone
@@ -40,6 +41,14 @@ def get_alertas_pendientes(
         query = query.filter(models.AlertaPanico.estado == estado)
     else:
         query = query.filter(models.AlertaPanico.estado == 'pendiente')
+
+    # Aislamiento estricto por usuario para alertas privadas (Modo Resguardo / Jammer)
+    query = query.filter(
+        or_(
+            models.AlertaPanico.usuario_objetivo_id.is_(None),
+            models.AlertaPanico.usuario_objetivo_id == current_user.id,
+        )
+    )
 
     alertas = query.order_by(models.AlertaPanico.fecha_hora.desc()).all()
 
@@ -85,6 +94,14 @@ def get_alertas_historial(
             return []
         query = query.filter(models.AlertaPanico.vehiculo_id.in_(vehiculos_empresa))
 
+    # Aislamiento estricto por usuario para alertas privadas (Modo Resguardo / Jammer)
+    query = query.filter(
+        or_(
+            models.AlertaPanico.usuario_objetivo_id.is_(None),
+            models.AlertaPanico.usuario_objetivo_id == current_user.id,
+        )
+    )
+
     alertas = query.order_by(models.AlertaPanico.fecha_hora.desc()).limit(100).all()
 
     result = []
@@ -118,6 +135,8 @@ def atender_alerta(
     vehiculo = db.query(models.Vehiculo).filter(models.Vehiculo.id == alerta.vehiculo_id).first()
     if not vehiculo or (current_user.rol != 'superadmin' and vehiculo.empresa_id != current_user.empresa_id):
         raise HTTPException(status_code=403, detail="No tienes permisos sobre esta alerta")
+    if alerta.usuario_objetivo_id is not None and alerta.usuario_objetivo_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Esta alerta privada pertenece a otro usuario")
 
     prev_obs = alerta.observaciones_atencion or ""
     new_obs = (payload.observaciones_atencion or "").strip() or "Alerta verificada y atendida"
@@ -132,13 +151,18 @@ def atender_alerta(
     alerta.fecha_atencion = datetime.utcnow()
 
     # Cerrar también cualquier duplicado pendiente antiguo del mismo tipo en este vehículo
-    # para que al atender no quede el vehículo atascado en "Sabotaje Batería" o "Pánico"
-    older_dupes = db.query(models.AlertaPanico).filter(
+    # (manteniendo el mismo usuario_objetivo_id para nunca cerrar alertas privadas de otro usuario)
+    older_dupes_q = db.query(models.AlertaPanico).filter(
         models.AlertaPanico.vehiculo_id == vehiculo.id,
         models.AlertaPanico.tipo == alerta.tipo,
         models.AlertaPanico.estado == 'pendiente',
         models.AlertaPanico.id != alerta.id,
-    ).all()
+    )
+    if alerta.usuario_objetivo_id is not None:
+        older_dupes_q = older_dupes_q.filter(models.AlertaPanico.usuario_objetivo_id == alerta.usuario_objetivo_id)
+    else:
+        older_dupes_q = older_dupes_q.filter(models.AlertaPanico.usuario_objetivo_id.is_(None))
+    older_dupes = older_dupes_q.all()
     for dup in older_dupes:
         dup.estado = payload.estado
         dup.observaciones_atencion = new_obs
@@ -168,7 +192,7 @@ def atender_alerta(
     except Exception:
         pass
 
-    manager.notify_sync(vehiculo.empresa_id, {
+    resolved_payload = {
         "type": "alert_resolved",
         "alerta_id": alerta.id,
         "vehiculo_id": vehiculo.id,
@@ -179,6 +203,10 @@ def atender_alerta(
         "fecha_atencion": alerta.fecha_atencion.replace(tzinfo=timezone.utc).isoformat().replace("+00:00", "Z"),
         "has_pending_sabotaje": has_pending_sab,
         "has_pending_panico": has_pending_panic
-    })
+    }
+    if alerta.usuario_objetivo_id is not None:
+        manager.notify_user_sync(alerta.usuario_objetivo_id, resolved_payload)
+    else:
+        manager.notify_sync(vehiculo.empresa_id, resolved_payload)
 
     return {"status": "ok", "message": "Alerta actualizada exitosamente"}

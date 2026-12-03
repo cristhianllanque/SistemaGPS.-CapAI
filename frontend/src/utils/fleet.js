@@ -121,15 +121,20 @@ export function clearVehicleAlertInAllFleetCaches(vehiculoId, { keepSabotaje = f
 }
 
 /**
- * Sincroniza el estado de Modo Resguardo (ON/OFF y perímetro) en todos los cachés locales.
+ * Sincroniza el estado de Modo Resguardo (ON/OFF y perímetro) SOLO en los cachés locales del usuario actual.
  */
 export function updateVehicleResguardoInAllFleetCaches(vehiculoId, patch = {}) {
   if (typeof window === 'undefined' || !vehiculoId) return;
   const targetId = Number(vehiculoId);
   try {
+    const rawUser = localStorage.getItem('usuario');
+    const user = (rawUser && rawUser !== 'null' && rawUser !== 'undefined') ? JSON.parse(rawUser) : {};
+    const uid = user?.id;
+    const fleetPrefix = uid ? `copai_fleet_v3:${uid}:` : 'copai_fleet_v3:anon:';
+    const dashPrefix = uid ? `copai_dash_veh_${uid}_` : 'copai_dash_veh_anon_';
     for (let i = 0; i < localStorage.length; i += 1) {
       const key = localStorage.key(i);
-      if (!key || (!key.startsWith('copai_fleet_v3:') && !key.startsWith('copai_dash_veh_'))) continue;
+      if (!key || (!key.startsWith(fleetPrefix) && !key.startsWith(dashPrefix))) continue;
       const raw = localStorage.getItem(key);
       if (!raw) continue;
       const parsed = JSON.parse(raw);
