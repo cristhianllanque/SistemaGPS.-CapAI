@@ -113,9 +113,57 @@ export default function Layout() {
   const [trackingMuted, setTrackingMuted] = useState(false);
   const [ignitionNotice, setIgnitionNotice] = useState(null);
   const dismissedAlertIdsRef = React.useRef(new Set());
+  const resolvedAlertIdsRef = React.useRef(new Set());
   const notifiedAlertKeysRef = React.useRef(new Set());
   const [pushPermission, setPushPermission] = useState(() => getNotificationPermissionState());
   const [pushToast, setPushToast] = useState('');
+
+  const applyAlertResolved = useCallback((msg) => {
+    if (!msg) return;
+    const resolvedIds = new Set(
+      [msg.alerta_id, ...(Array.isArray(msg.resolved_ids) ? msg.resolved_ids : [])]
+        .filter((x) => x != null)
+        .map((x) => Number(x))
+    );
+    resolvedIds.forEach((rid) => {
+      resolvedAlertIdsRef.current.add(rid);
+      dismissedAlertIdsRef.current.add(rid);
+    });
+    if (msg.vehiculo_id) {
+      clearVehicleAlertInAllFleetCaches(msg.vehiculo_id, {
+        keepSabotaje: Boolean(msg.has_pending_sabotaje),
+        keepPanico: Boolean(msg.has_pending_panico),
+      });
+    }
+    const matchesResolved = (curr) => {
+      if (!curr) return false;
+      if (resolvedIds.has(Number(curr.id))) return true;
+      if (
+        msg.vehiculo_id != null &&
+        Number(curr.vehiculo_id) === Number(msg.vehiculo_id) &&
+        msg.alerta_tipo &&
+        curr.tipo === msg.alerta_tipo
+      ) {
+        return true;
+      }
+      return false;
+    };
+    setActiveAlert((curr) => {
+      if (matchesResolved(curr)) {
+        siren.stop();
+        return null;
+      }
+      return curr;
+    });
+    setTrackingAlert((curr) => {
+      if (matchesResolved(curr)) {
+        siren.stop();
+        return null;
+      }
+      return curr;
+    });
+    emitLiveSync(msg);
+  }, []);
 
   useEffect(() => {
     const onToast = (evt) => {
@@ -136,9 +184,25 @@ export default function Layout() {
         headers: { Authorization: `Bearer ${activeTok}` },
         timeout: 6000
       });
-      const pendingList = Array.isArray(data) ? data.filter((a) => !a.estado || a.estado === 'pendiente') : [];
+      const pendingList = Array.isArray(data)
+        ? data.filter(
+            (a) =>
+              (!a.estado || a.estado === 'pendiente') &&
+              !resolvedAlertIdsRef.current.has(Number(a.id || a.alerta_id))
+          )
+        : [];
       if (pendingList.length === 0) {
-        setTrackingAlert(null);
+        // Si ya no queda ninguna alerta pendiente (fue atendida por otro usuario o dispositivo),
+        // cerrar de inmediato el modal, la barra de seguimiento y silenciar la sirena.
+        setActiveAlert((curr) => {
+          if (curr) siren.stop();
+          return null;
+        });
+        setTrackingAlert((curr) => {
+          if (curr) siren.stop();
+          return null;
+        });
+        siren.stop();
         return;
       }
 
@@ -148,12 +212,25 @@ export default function Layout() {
         const idB = Number(b.id || b.alerta_id || 0);
         return idB - idA;
       });
+      const pendingIds = new Set(sortedPending.map((a) => Number(a.id || a.alerta_id)));
+
+      // Si el modal abierto ya fue atendido por otro usuario/dispositivo, cerrarlo y apagar sirena
+      setActiveAlert((curr) => {
+        if (curr && !pendingIds.has(Number(curr.id))) {
+          siren.stop();
+          return null;
+        }
+        return curr;
+      });
 
       // Mantener sincronizada la barra de seguimiento si había un caso minimizado todavía pendiente
       setTrackingAlert((currTrack) => {
         if (!currTrack) return null;
         const stillOpen = sortedPending.find((a) => Number(a.id || a.alerta_id) === Number(currTrack.id));
-        if (!stillOpen) return null;
+        if (!stillOpen) {
+          siren.stop();
+          return null;
+        }
         return {
           ...currTrack,
           velocidad: stillOpen.velocidad ?? currTrack.velocidad,
@@ -448,8 +525,18 @@ export default function Layout() {
     reconnectInterval: 3000,
     onMessage: (event) => {
       const message = readFlotaMessage(event);
-      if (!message || !['entity_updated', 'empresa_updated'].includes(message.type)) return;
-      if (usuario?.rol === 'superadmin' || (empresa?.id && Number(message.empresa_id) === Number(empresa.id))) {
+      if (!message) return;
+      const isAuthorizedMsg =
+        usuario?.rol === 'superadmin' ||
+        (empresa?.id && Number(message.empresa_id) === Number(empresa.id));
+      if (!isAuthorizedMsg) return;
+
+      // Procesar alert_resolved directamente en onMessage para que nunca se pierda si llega otra trama en el mismo instante
+      if (message.type === 'alert_resolved') {
+        applyAlertResolved(message);
+        return;
+      }
+      if (['entity_updated', 'empresa_updated'].includes(message.type)) {
         emitLiveSync(message);
       }
     },
@@ -626,30 +713,7 @@ export default function Layout() {
       });
       emitLiveSync({ type: 'entity_updated', entity: 'alertas', empresa_id: lastJsonMessage.empresa_id });
     } else if (lastJsonMessage.type === 'alert_resolved') {
-      if (lastJsonMessage.alerta_id) {
-        dismissedAlertIdsRef.current.add(Number(lastJsonMessage.alerta_id));
-      }
-      if (lastJsonMessage.vehiculo_id) {
-        clearVehicleAlertInAllFleetCaches(lastJsonMessage.vehiculo_id, {
-          keepSabotaje: Boolean(lastJsonMessage.has_pending_sabotaje),
-          keepPanico: Boolean(lastJsonMessage.has_pending_panico),
-        });
-      }
-      setActiveAlert((curr) => {
-        if (curr && Number(curr.id) === Number(lastJsonMessage.alerta_id)) {
-          siren.stop();
-          return null;
-        }
-        return curr;
-      });
-      setTrackingAlert((curr) => {
-        if (curr && Number(curr.id) === Number(lastJsonMessage.alerta_id)) {
-          siren.stop();
-          return null;
-        }
-        return curr;
-      });
-      emitLiveSync(lastJsonMessage);
+      applyAlertResolved(lastJsonMessage);
     }
   }, [lastJsonMessage]);
 
@@ -739,6 +803,7 @@ export default function Layout() {
   const handleAlertAttended = () => {
     const resolved = activeAlert || trackingAlert;
     if (resolved?.id) {
+      resolvedAlertIdsRef.current.add(Number(resolved.id));
       dismissedAlertIdsRef.current.add(`${Number(resolved.id)}:${resolved.fecha_hora || ''}`);
     }
     siren.stop();

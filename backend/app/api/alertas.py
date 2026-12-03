@@ -138,38 +138,43 @@ def atender_alerta(
     if alerta.usuario_objetivo_id is not None and alerta.usuario_objetivo_id != current_user.id:
         raise HTTPException(status_code=403, detail="Esta alerta privada pertenece a otro usuario")
 
-    prev_obs = alerta.observaciones_atencion or ""
-    new_obs = (payload.observaciones_atencion or "").strip() or "Alerta verificada y atendida"
-    if "Energía restablecida" in prev_obs and "Energía restablecida" not in new_obs:
-        restored_part = [p.strip() for p in prev_obs.split("|") if "Energía restablecida" in p]
-        if restored_part:
-            new_obs = f"{new_obs} | {restored_part[-1]}"
+    already_resolved = alerta.estado != 'pendiente'
+    resolved_ids = [alerta.id]
 
-    alerta.estado = payload.estado
-    alerta.observaciones_atencion = new_obs
-    alerta.usuario_atendio_id = current_user.id
-    alerta.fecha_atencion = datetime.utcnow()
+    if not already_resolved:
+        prev_obs = alerta.observaciones_atencion or ""
+        new_obs = (payload.observaciones_atencion or "").strip() or "Alerta verificada y atendida"
+        if "Energía restablecida" in prev_obs and "Energía restablecida" not in new_obs:
+            restored_part = [p.strip() for p in prev_obs.split("|") if "Energía restablecida" in p]
+            if restored_part:
+                new_obs = f"{new_obs} | {restored_part[-1]}"
 
-    # Cerrar también cualquier duplicado pendiente antiguo del mismo tipo en este vehículo
-    # (manteniendo el mismo usuario_objetivo_id para nunca cerrar alertas privadas de otro usuario)
-    older_dupes_q = db.query(models.AlertaPanico).filter(
-        models.AlertaPanico.vehiculo_id == vehiculo.id,
-        models.AlertaPanico.tipo == alerta.tipo,
-        models.AlertaPanico.estado == 'pendiente',
-        models.AlertaPanico.id != alerta.id,
-    )
-    if alerta.usuario_objetivo_id is not None:
-        older_dupes_q = older_dupes_q.filter(models.AlertaPanico.usuario_objetivo_id == alerta.usuario_objetivo_id)
-    else:
-        older_dupes_q = older_dupes_q.filter(models.AlertaPanico.usuario_objetivo_id.is_(None))
-    older_dupes = older_dupes_q.all()
-    for dup in older_dupes:
-        dup.estado = payload.estado
-        dup.observaciones_atencion = new_obs
-        dup.usuario_atendio_id = current_user.id
-        dup.fecha_atencion = alerta.fecha_atencion
+        alerta.estado = payload.estado
+        alerta.observaciones_atencion = new_obs
+        alerta.usuario_atendio_id = current_user.id
+        alerta.fecha_atencion = datetime.utcnow()
 
-    db.commit()
+        # Cerrar también cualquier duplicado pendiente antiguo del mismo tipo en este vehículo
+        # (manteniendo el mismo usuario_objetivo_id para nunca cerrar alertas privadas de otro usuario)
+        older_dupes_q = db.query(models.AlertaPanico).filter(
+            models.AlertaPanico.vehiculo_id == vehiculo.id,
+            models.AlertaPanico.tipo == alerta.tipo,
+            models.AlertaPanico.estado == 'pendiente',
+            models.AlertaPanico.id != alerta.id,
+        )
+        if alerta.usuario_objetivo_id is not None:
+            older_dupes_q = older_dupes_q.filter(models.AlertaPanico.usuario_objetivo_id == alerta.usuario_objetivo_id)
+        else:
+            older_dupes_q = older_dupes_q.filter(models.AlertaPanico.usuario_objetivo_id.is_(None))
+        older_dupes = older_dupes_q.all()
+        for dup in older_dupes:
+            dup.estado = payload.estado
+            dup.observaciones_atencion = new_obs
+            dup.usuario_atendio_id = current_user.id
+            dup.fecha_atencion = alerta.fecha_atencion
+            resolved_ids.append(dup.id)
+
+        db.commit()
 
     has_pending_sab = db.query(models.AlertaPanico.id).filter(
         models.AlertaPanico.vehiculo_id == vehiculo.id,
@@ -192,15 +197,18 @@ def atender_alerta(
     except Exception:
         pass
 
+    fecha_atencion_dt = alerta.fecha_atencion or datetime.utcnow()
+    atendio_nombre = (alerta.usuario_atendio.nombre if alerta.usuario_atendio else None) or current_user.nombre
     resolved_payload = {
         "type": "alert_resolved",
         "alerta_id": alerta.id,
+        "resolved_ids": resolved_ids,
         "vehiculo_id": vehiculo.id,
         "alerta_tipo": alerta.tipo,
         "estado": alerta.estado,
         "observaciones_atencion": alerta.observaciones_atencion,
-        "usuario_atendio_nombre": current_user.nombre,
-        "fecha_atencion": alerta.fecha_atencion.replace(tzinfo=timezone.utc).isoformat().replace("+00:00", "Z"),
+        "usuario_atendio_nombre": atendio_nombre,
+        "fecha_atencion": fecha_atencion_dt.replace(tzinfo=timezone.utc).isoformat().replace("+00:00", "Z"),
         "has_pending_sabotaje": has_pending_sab,
         "has_pending_panico": has_pending_panic
     }
@@ -209,4 +217,8 @@ def atender_alerta(
     else:
         manager.notify_sync(vehiculo.empresa_id, resolved_payload)
 
-    return {"status": "ok", "message": "Alerta actualizada exitosamente"}
+    return {
+        "status": "ok",
+        "already_resolved": already_resolved,
+        "message": "Esta alerta ya fue atendida" if already_resolved else "Alerta actualizada exitosamente",
+    }
