@@ -621,24 +621,7 @@ export default function MonitoringPage() {
           }, ...prev];
         });
       } else if (lastJsonMessage.type === 'speed_alert') {
-        // Real-time speed alert
-        setAlertas(prev => {
-          const exists = prev.some(a => (a.id || a.alerta_id) === (lastJsonMessage.alerta_id || lastJsonMessage.id));
-          if (exists) return prev;
-          return [{
-            id: lastJsonMessage.alerta_id,
-            alerta_id: lastJsonMessage.alerta_id,
-            vehiculo_id: lastJsonMessage.vehiculo_id,
-            placa: lastJsonMessage.placa,
-            conductor_nombre: lastJsonMessage.conductor,
-            latitud: lastJsonMessage.latitud,
-            longitud: lastJsonMessage.longitud,
-            tipo: 'exceso_velocidad',
-            velocidad: lastJsonMessage.velocidad,
-            limite: lastJsonMessage.limite,
-            fecha_hora: lastJsonMessage.fecha_hora || new Date().toISOString()
-          }, ...prev];
-        });
+        // Exceso de velocidad es aviso informativo (se muestra como banner flotante sin bloquear el mapa)
       }
     }
   }, [lastJsonMessage, isSuperAdmin, empresa?.id, setVehiculos]);

@@ -4,7 +4,7 @@ import axios from 'axios';
 import {
   LayoutDashboard, Radio, Truck, Users, Link2, Map, AlertTriangle, Route,
   LogOut, ChevronLeft, ChevronRight, Activity, Menu, Shield, Building2, Car, Smartphone, User, Bell, BellRing,
-  Volume2, VolumeX
+  Volume2, VolumeX, Gauge, X
 } from 'lucide-react';
 import { useWebSocket } from 'react-use-websocket/dist/lib/use-websocket';
 import AlertaPanicoModal from './AlertaPanicoModal';
@@ -112,6 +112,8 @@ export default function Layout() {
   const [trackingAlert, setTrackingAlert] = useState(null);
   const [trackingMuted, setTrackingMuted] = useState(false);
   const [ignitionNotice, setIgnitionNotice] = useState(null);
+  const [speedNotice, setSpeedNotice] = useState(null);
+  const speedNoticeTimerRef = React.useRef(null);
   const dismissedAlertIdsRef = React.useRef(new Set());
   const resolvedAlertIdsRef = React.useRef(new Set());
   const notifiedAlertKeysRef = React.useRef(new Set());
@@ -424,11 +426,15 @@ export default function Layout() {
           return;
         }
         dismissedAlertIdsRef.current.clear();
+        if (clickTag.includes('speed')) {
+          if (getNotificationPermissionState() === 'granted') {
+            siren.playResguardoNotice();
+          }
+          return;
+        }
         if (getNotificationPermissionState() === 'granted') {
           if (clickTag.includes('copai-resguardo') || clickTag.includes('copai-jammer') || clickUrl.includes('resguardo_alert')) {
             siren.startResguardoAlert();
-          } else if (clickTag.includes('speed')) {
-            siren.playSpeedBeep();
           } else {
             siren.start();
           }
@@ -453,8 +459,7 @@ export default function Layout() {
             siren.startResguardoAlert();
             checkPendingAlertsModal(false);
           } else if (pushTag.includes('speed')) {
-            siren.playSpeedBeep();
-            checkPendingAlertsModal(false);
+            siren.playResguardoNotice();
           } else {
             siren.start();
             checkPendingAlertsModal(false);
@@ -704,32 +709,32 @@ export default function Layout() {
       });
       emitLiveSync({ type: 'entity_updated', entity: 'alertas', empresa_id: lastJsonMessage.empresa_id });
     } else if (lastJsonMessage.type === 'speed_alert') {
-      dismissedAlertIdsRef.current.delete(Number(lastJsonMessage.alerta_id));
+      // Aviso informativo de exceso de velocidad (sin modal bloqueante ni botón "Atender")
       if (bellEnabled) {
-        siren.playSpeedBeep();
-        try { if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate([450, 120, 450, 120, 650]); } catch {}
+        siren.playResguardoNotice();
         if (checkIsNativeApp() || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) {
           showSystemNotification(
-            `⚡ EXCESO DE VELOCIDAD (${lastJsonMessage.placa || 'UNIDAD'})`,
-            `Circula a ${lastJsonMessage.velocidad} km/h (Límite: ${lastJsonMessage.limite} km/h).`,
+            `🟡 Exceso de velocidad (${lastJsonMessage.placa || 'UNIDAD'})`,
+            `${lastJsonMessage.conductor || 'Unidad'} alcanzó ${lastJsonMessage.velocidad} km/h (Límite: ${lastJsonMessage.limite} km/h).`,
             `copai-speed-${lastJsonMessage.vehiculo_id}`
           );
         }
       }
 
-      // Show modal for speed excess alert
-      setActiveAlert({
-        id: lastJsonMessage.alerta_id,
+      if (speedNoticeTimerRef.current) {
+        clearTimeout(speedNoticeTimerRef.current);
+      }
+      setSpeedNotice({
         vehiculo_id: lastJsonMessage.vehiculo_id,
         placa: lastJsonMessage.placa,
-        conductor_nombre: lastJsonMessage.conductor,
-        latitud: lastJsonMessage.latitud,
-        longitud: lastJsonMessage.longitud,
-        tipo: 'exceso_velocidad',
+        conductor: lastJsonMessage.conductor,
         velocidad: lastJsonMessage.velocidad,
         limite: lastJsonMessage.limite,
         fecha_hora: lastJsonMessage.fecha_hora || new Date().toISOString()
       });
+      speedNoticeTimerRef.current = setTimeout(() => {
+        setSpeedNotice(null);
+      }, 9000);
       emitLiveSync({ type: 'entity_updated', entity: 'alertas', empresa_id: lastJsonMessage.empresa_id });
     } else if (lastJsonMessage.type === 'sabotage_alert') {
       dismissedAlertIdsRef.current.delete(Number(lastJsonMessage.alerta_id));
@@ -972,6 +977,50 @@ export default function Layout() {
       {pushToast && (
         <div className="fixed top-14 md:top-4 left-1/2 -translate-x-1/2 md:left-auto md:translate-x-0 md:right-5 z-[150] bg-slate-900/95 text-white border border-slate-700 px-3.5 py-1.5 rounded-full shadow-xl text-[11px] font-semibold flex items-center gap-2 max-w-[88vw] text-center animate-in fade-in">
           <span className="truncate">{pushToast}</span>
+        </div>
+      )}
+
+      {/* Aviso Informativo de Exceso de Velocidad (solo notifica, no bloquea ni pide Atender) */}
+      {speedNotice && !ignitionNotice && (
+        <div className="fixed top-16 md:top-4 left-1/2 -translate-x-1/2 md:left-auto md:translate-x-0 md:right-5 z-[158] bg-slate-900/95 backdrop-blur-md text-white border border-amber-400/70 px-3.5 py-2.5 rounded-2xl shadow-2xl w-[92vw] max-w-sm flex items-center gap-3 animate-in fade-in">
+          <div className="w-9 h-9 rounded-xl bg-amber-400/20 text-amber-300 border border-amber-400/40 flex items-center justify-center flex-shrink-0">
+            <Gauge size={18} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-extrabold text-amber-300 leading-tight truncate">
+              Exceso de velocidad · {speedNotice.placa || 'Unidad'}
+            </p>
+            <p className="text-[11px] text-slate-200 leading-snug mt-0.5 truncate">
+              {speedNotice.conductor && speedNotice.conductor !== 'Sin conductor asignado'
+                ? `${speedNotice.conductor} · `
+                : ''}
+              <strong className="text-white">{speedNotice.velocidad} km/h</strong>{' '}
+              <span className="text-slate-400">(Lím. {speedNotice.limite} km/h)</span>
+            </p>
+          </div>
+          <div className="flex items-center gap-1 flex-shrink-0">
+            {speedNotice.vehiculo_id && (
+              <button
+                type="button"
+                onClick={() => {
+                  const vid = speedNotice.vehiculo_id;
+                  setSpeedNotice(null);
+                  navigate(`/monitoreo?vehiculo=${vid}`);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-extrabold cursor-pointer active:scale-95"
+              >
+                Ver
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setSpeedNotice(null)}
+              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+              aria-label="Cerrar aviso de velocidad"
+            >
+              <X size={14} />
+            </button>
+          </div>
         </div>
       )}
 

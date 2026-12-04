@@ -592,3 +592,43 @@ class TestFleetLifecycle(unittest.TestCase):
         other_pending = alertas_api.get_alertas_pendientes(None, None, self.db, user_other)
         self.assertEqual([a.tipo for a in origin_pending], ["choque"])
         self.assertEqual(other_pending, [])
+
+    def test_speed_alert_is_informational_with_10_min_cooldown_and_peak_update(self):
+        self.link(self.first)
+        self.origin.limite_velocidad = 100
+        user_origin = models.Usuario(
+            nombre="Gerente Velocidad", email="vel_orig@flota.com", rol="admin",
+            empresa=self.origin, password_hash="x", activo=True,
+        )
+        self.db.add(user_origin)
+        self.db.commit()
+
+        t0 = datetime.utcnow() + timedelta(seconds=5)
+        # 1) Primer exceso (>100 km/h) -> notifica 1 vez, se guarda como 'atendida' (informativo, NO pendiente)
+        r1 = self.record(t0, satellites=10, latitude=-15.4980, longitude=-70.1330)
+        r1["speed"] = 105
+        s1 = tcp_listener.save_records_to_db(self.device_id, self.imei, [r1])
+        self.assertIsNotNone(s1["speed_alert_info"])
+        self.assertEqual(s1["speed_alert_info"]["velocidad"], 105)
+        self.assertEqual(s1["speed_alert_info"]["limite"], 100)
+
+        from app.api import alertas as alertas_api
+        self.assertEqual(alertas_api.get_alertas_pendientes(None, None, self.db, user_origin), [])
+
+        # 2) Dentro de 10 minutos (+3 min a 112 km/h) -> CERO nueva notificación, pero actualiza pico a 112 km/h
+        r2 = self.record(t0 + timedelta(minutes=3), satellites=10, latitude=-15.4990, longitude=-70.1340)
+        r2["speed"] = 112
+        s2 = tcp_listener.save_records_to_db(self.device_id, self.imei, [r2])
+        self.assertIsNone(s2["speed_alert_info"])
+        hist = alertas_api.get_alertas_historial(None, self.db, user_origin)
+        self.assertEqual(len(hist), 1)
+        self.assertEqual(hist[0].velocidad, 112)
+        self.assertEqual(hist[0].estado, "atendida")
+
+        # 3) Pasados 10 minutos (+11 min a 108 km/h) -> vuelve a emitir 1 nuevo aviso informativo
+        r3 = self.record(t0 + timedelta(minutes=11), satellites=10, latitude=-15.5000, longitude=-70.1350)
+        r3["speed"] = 108
+        s3 = tcp_listener.save_records_to_db(self.device_id, self.imei, [r3])
+        self.assertIsNotNone(s3["speed_alert_info"])
+        self.assertEqual(s3["speed_alert_info"]["velocidad"], 108)
+        self.assertEqual(len(alertas_api.get_alertas_historial(None, self.db, user_origin)), 2)

@@ -17,6 +17,8 @@ logger = logging.getLogger(__name__)
 LATEST_LIVE_TELEMETRY = {}
 # Cooldown por vehículo para notificación simple de encendido en Modo Resguardo (evita spam cada 10s)
 RESGUARDO_IGNITION_NOTIFIED_AT = {}
+# Cooldown de 10 minutos (600 s) por vehículo para avisos informativos de exceso de velocidad (cero spam)
+SPEED_ALERT_COOLDOWN_SECONDS = 600
 
 
 def _haversine_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -158,42 +160,48 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
                     alerta_existente.fecha_hora = ts
                     panic_alert_id = alerta_existente.id
 
-            # 2. Speed limit excess check (> limite_velocidad km/h)
+            # 2. Exceso de velocidad informativo (> limite_velocidad configurado por empresa/usuario)
+            # Solo avisa 1 vez cada 10 minutos por vehículo (sin pedir "Atender"); si sigue superando dentro de
+            # los 10 min, actualiza silenciosamente la velocidad máxima alcanzada sin enviar spam.
             curr_speed = r.get('speed') or 0
             if curr_speed > limite_velocidad:
-                alerta_speed_existente = db.query(models.AlertaPanico).filter(
+                cooldown_cutoff = ts - timedelta(seconds=SPEED_ALERT_COOLDOWN_SECONDS)
+                alerta_speed_reciente = db.query(models.AlertaPanico).filter(
                     models.AlertaPanico.vehiculo_id == vehiculo_id,
-                    models.AlertaPanico.estado == 'pendiente',
-                    models.AlertaPanico.tipo == 'exceso_velocidad'
+                    models.AlertaPanico.tipo == 'exceso_velocidad',
+                    models.AlertaPanico.fecha_hora >= cooldown_cutoff,
                 ).order_by(models.AlertaPanico.fecha_hora.desc()).first()
 
-                if not alerta_speed_existente:
+                if not alerta_speed_reciente:
+                    speed_obs = f"Aviso automático de exceso de velocidad (Límite: {limite_velocidad} km/h · Pico: {curr_speed} km/h)."
                     alerta_speed = models.AlertaPanico(
                         vehiculo_id=vehiculo_id,
                         latitud=alert_lat,
                         longitud=alert_lng,
-                        estado='pendiente',
+                        estado='atendida',
                         tipo='exceso_velocidad',
                         velocidad=curr_speed,
-                        fecha_hora=ts
+                        fecha_hora=ts,
+                        fecha_atencion=ts,
+                        observaciones_atencion=speed_obs,
                     )
                     db.add(alerta_speed)
                     db.flush()
                     speed_alert_info = {
                         "alerta_id": alerta_speed.id,
                         "velocidad": curr_speed,
-                        "limite": limite_velocidad
+                        "limite": limite_velocidad,
                     }
                 else:
-                    alerta_speed_existente.latitud = alert_lat
-                    alerta_speed_existente.longitud = alert_lng
-                    alerta_speed_existente.velocidad = curr_speed
-                    alerta_speed_existente.fecha_hora = ts
-                    speed_alert_info = {
-                        "alerta_id": alerta_speed_existente.id,
-                        "velocidad": curr_speed,
-                        "limite": limite_velocidad
-                    }
+                    # Dentro de la ventana de 10 min: actualizar silenciosamente el pico máximo sin volver a notificar
+                    prev_peak = alerta_speed_reciente.velocidad or 0
+                    if curr_speed > prev_peak:
+                        alerta_speed_reciente.velocidad = curr_speed
+                        alerta_speed_reciente.latitud = alert_lat
+                        alerta_speed_reciente.longitud = alert_lng
+                        alerta_speed_reciente.observaciones_atencion = (
+                            f"Aviso automático de exceso de velocidad (Límite: {limite_velocidad} km/h · Pico: {curr_speed} km/h)."
+                        )
 
             # 3. Sabotage / Main battery disconnect check
             # Vehicle battery is 12V / 24V. When thieves disconnect the battery (or switch off),
@@ -709,9 +717,9 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
                                 run_in_thread(
                                     send_web_push_sync,
                                     empresa_id,
-                                    f"🟡 ¡EXCESO DE VELOCIDAD! ({placa})",
-                                    f"Unidad {placa} circula a {speed_alert_info['velocidad']} km/h (Límite: {speed_alert_info['limite']} km/h).",
-                                    "/monitoreo",
+                                    f"🟡 Exceso de velocidad ({placa})",
+                                    f"{conductor} alcanzó {speed_alert_info['velocidad']} km/h (Límite: {speed_alert_info['limite']} km/h).",
+                                    f"/monitoreo?vehiculo={vehiculo_id}",
                                     f"copai-speed-{vehiculo_id}",
                                 )
                             )

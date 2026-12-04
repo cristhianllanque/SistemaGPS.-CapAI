@@ -118,14 +118,14 @@ export default function AlertsPage() {
       else if (a.tipo === 'exceso_velocidad') velocidad += 1;
       else if (a.tipo === 'choque') choque += 1;
       else if (isResguardoTipo(a.tipo)) resguardo += 1;
-      if (a.estado === 'pendiente') pendientes += 1;
+      if (a.estado === 'pendiente' && a.tipo !== 'exceso_velocidad') pendientes += 1;
     }
     return { total: alertas.length, panico, sabotaje, velocidad, resguardo, choque, pendientes };
   }, [alertas]);
 
   const filteredAlertas = useMemo(() => {
     return alertas.filter((a) => {
-      if (soloPendientes && a.estado !== 'pendiente') return false;
+      if (soloPendientes && (a.estado !== 'pendiente' || a.tipo === 'exceso_velocidad')) return false;
       if (filterTipo === 'panico') return a.tipo === 'panico';
       if (filterTipo === 'sabotaje') return a.tipo === 'sabotaje';
       if (filterTipo === 'velocidad') return a.tipo === 'exceso_velocidad';
@@ -502,7 +502,8 @@ export default function AlertsPage() {
               <div className="flex flex-col gap-2.5 w-full">
                 {group.items.map((a) => {
                   const theme = getCardTheme(a);
-                  const isPending = a.estado === 'pendiente';
+                  const isSpeedInfo = a.tipo === 'exceso_velocidad';
+                  const isPending = a.estado === 'pendiente' && !isSpeedInfo;
                   const isExpanded = expandedId === a.id;
                   const streetText = alertAddresses[a.id];
 
@@ -570,10 +571,18 @@ export default function AlertsPage() {
                               {!isPending && (
                                 <span
                                   className={`text-[10px] font-bold flex-shrink-0 ${
-                                    a.estado === 'atendida' ? 'text-emerald-400/90' : 'text-slate-400/80'
+                                    isSpeedInfo
+                                      ? 'text-amber-300/90'
+                                      : a.estado === 'atendida'
+                                      ? 'text-emerald-400/90'
+                                      : 'text-slate-400/80'
                                   }`}
                                 >
-                                  {a.estado === 'atendida' ? 'Atendida' : 'Falsa alarma'}
+                                  {isSpeedInfo
+                                    ? 'Aviso registrado'
+                                    : a.estado === 'atendida'
+                                    ? 'Atendida'
+                                    : 'Falsa alarma'}
                                 </span>
                               )}
                             </div>
@@ -662,16 +671,18 @@ export default function AlertsPage() {
 
                           {!isPending && (
                             <div className="bg-white/[0.04] rounded-xl p-2.5 border border-white/[0.07] space-y-1">
-                              <div className="flex items-center justify-between gap-2 flex-wrap">
-                                <span className="text-[11px] text-slate-400">
-                                  Atendido por: <strong className="text-slate-100">{a.usuario_atendio_nombre || 'Operador'}</strong>
-                                </span>
-                                {a.fecha_atencion && (
-                                  <span className="text-[10px] text-slate-500 tabular-nums">
-                                    {formatPeruDateTime(a.fecha_atencion, true)}
+                              {!(isSpeedInfo && !a.usuario_atendio_nombre) && (
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                  <span className="text-[11px] text-slate-400">
+                                    Atendido por: <strong className="text-slate-100">{a.usuario_atendio_nombre || 'Operador'}</strong>
                                   </span>
-                                )}
-                              </div>
+                                  {a.fecha_atencion && (
+                                    <span className="text-[10px] text-slate-500 tabular-nums">
+                                      {formatPeruDateTime(a.fecha_atencion, true)}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
                               {a.observaciones_atencion && (
                                 <div className="flex items-start gap-1.5 text-[11px] text-slate-300/90 pt-0.5">
                                   <FileText size={12} className="text-slate-500 mt-0.5 flex-shrink-0" />

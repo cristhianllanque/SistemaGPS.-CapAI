@@ -40,7 +40,11 @@ def get_alertas_pendientes(
     if estado:
         query = query.filter(models.AlertaPanico.estado == estado)
     else:
-        query = query.filter(models.AlertaPanico.estado == 'pendiente')
+        # Exceso de velocidad es solo aviso informativo (no requiere atención manual ni bloquea con modal)
+        query = query.filter(
+            models.AlertaPanico.estado == 'pendiente',
+            models.AlertaPanico.tipo != 'exceso_velocidad',
+        )
 
     # Aislamiento estricto por usuario para alertas privadas (Modo Resguardo / Jammer)
     query = query.filter(
