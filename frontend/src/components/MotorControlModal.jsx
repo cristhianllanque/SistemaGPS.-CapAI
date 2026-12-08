@@ -21,8 +21,10 @@ import { emitLiveSync } from '../utils/liveSync';
 
 export default function MotorControlModal({ vehiculo, onClose, onUpdated }) {
   const isCurrentlyCut = Boolean(vehiculo?.motor_cortado);
+  const isVehicleOnline = Boolean(vehiculo?.ultima_lectura?.online);
+  const isEngineRunning = Boolean(isVehicleOnline && vehiculo?.ultima_lectura?.ignicion);
   const targetAction = isCurrentlyCut ? 'encender' : 'apagar';
-  const liveSpeed = vehiculo?.ultima_lectura?.online ? Number(vehiculo?.ultima_lectura?.velocidad || 0) : 0;
+  const liveSpeed = isVehicleOnline ? Number(vehiculo?.ultima_lectura?.velocidad || 0) : 0;
   const speedBlocked = targetAction === 'apagar' && liveSpeed > 20;
 
   const [password, setPassword] = useState('');
@@ -93,6 +95,7 @@ export default function MotorControlModal({ vehiculo, onClose, onUpdated }) {
   };
 
   const isCutAction = targetAction === 'apagar';
+  const isParkedBlock = isCutAction && !isEngineRunning;
 
   return (
     <div
@@ -106,18 +109,24 @@ export default function MotorControlModal({ vehiculo, onClose, onUpdated }) {
         {/* Cabecera */}
         <div
           className={`px-5 py-4 flex items-center justify-between text-white ${
-            isCutAction
-              ? 'bg-gradient-to-r from-red-600 to-rose-700'
-              : 'bg-gradient-to-r from-emerald-600 to-teal-600'
+            !isCutAction
+              ? 'bg-gradient-to-r from-emerald-600 to-teal-600'
+              : isParkedBlock
+              ? 'bg-gradient-to-r from-slate-700 to-slate-900'
+              : 'bg-gradient-to-r from-red-600 to-rose-700'
           }`}
         >
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center flex-shrink-0">
-              {isCutAction ? <PowerOff size={20} /> : <Power size={20} />}
+              {!isCutAction ? <Power size={20} /> : isParkedBlock ? <Lock size={20} /> : <PowerOff size={20} />}
             </div>
             <div className="min-w-0">
               <h2 className="text-sm sm:text-base font-black tracking-tight leading-tight truncate">
-                {isCutAction ? 'Apagar Motor Remotamente' : 'Restaurar Encendido de Motor'}
+                {!isCutAction
+                  ? 'Desbloquear Motor'
+                  : isParkedBlock
+                  ? 'Bloquear Arranque de Motor'
+                  : 'Apagar Motor Remotamente'}
               </h2>
               <p className="text-xs text-white/85 font-mono font-bold truncate mt-0.5">
                 {vehiculo.placa} · {vehiculo.dispositivo?.modelo || 'Teltonika'} (DOUT1)
@@ -138,9 +147,21 @@ export default function MotorControlModal({ vehiculo, onClose, onUpdated }) {
           {/* Tarjetas rápidas de estado y velocidad */}
           <div className="grid grid-cols-2 gap-2.5">
             <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Relé Motor</p>
-              <p className={`text-xs sm:text-sm font-black mt-1 ${isCurrentlyCut ? 'text-red-600' : 'text-emerald-700'}`}>
-                {isCurrentlyCut ? '⛔ CORTADO' : '✅ HABILITADO'}
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Estado del Motor</p>
+              <p
+                className={`text-xs sm:text-sm font-black mt-1 ${
+                  isCurrentlyCut
+                    ? 'text-red-600'
+                    : isEngineRunning
+                    ? 'text-emerald-700'
+                    : 'text-slate-600'
+                }`}
+              >
+                {isCurrentlyCut
+                  ? '🔒 BLOQUEADO'
+                  : isEngineRunning
+                  ? '🟢 ENCENDIDO'
+                  : '⚪ APAGADO'}
               </p>
             </div>
             <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3">
@@ -169,12 +190,30 @@ export default function MotorControlModal({ vehiculo, onClose, onUpdated }) {
             </div>
           )}
 
-          {/* Advertencia preventiva cuando sí se puede apagar */}
-          {isCutAction && !speedBlocked && !resultMsg && (
-            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2">
-              <AlertTriangle size={16} className="text-amber-600 flex-shrink-0 mt-0.5" />
+          {/* Mensaje claro y coherente según el estado actual del motor */}
+          {!speedBlocked && !resultMsg && (
+            <div
+              className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
+                !isCutAction
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : isParkedBlock
+                  ? 'bg-slate-50 border-slate-200 text-slate-700'
+                  : 'bg-amber-50 border-amber-200 text-amber-900'
+              }`}
+            >
+              {!isCutAction ? (
+                <Power size={16} className="text-emerald-600 flex-shrink-0 mt-0.5" />
+              ) : isParkedBlock ? (
+                <Lock size={16} className="text-slate-600 flex-shrink-0 mt-0.5" />
+              ) : (
+                <AlertTriangle size={16} className="text-amber-600 flex-shrink-0 mt-0.5" />
+              )}
               <p className="leading-snug">
-                Esta acción activará el relé de corte (<strong>DOUT1</strong>) por GPRS sin consumir SMS. Úsalo solo en caso de robo o emergencia verificada.
+                {!isCutAction
+                  ? 'Tu motor está bloqueado actualmente. Al confirmar, se liberará el bloqueo para que puedas encender tu vehículo normalmente con tu llave.'
+                  : isParkedBlock
+                  ? 'El motor está apagado en este momento. Si confirmas, quedará bloqueado para que nadie pueda encenderlo con llave hasta que tú lo desbloquees aquí.'
+                  : 'El motor está encendido. Al confirmar, se apagará de inmediato y quedará bloqueado para impedir que vuelvan a arrancarlo hasta que tú lo desbloquees.'}
               </p>
             </div>
           )}
@@ -246,9 +285,11 @@ export default function MotorControlModal({ vehiculo, onClose, onUpdated }) {
                   type="submit"
                   disabled={loading || speedBlocked}
                   className={`flex-1 py-2.5 px-4 rounded-xl text-white text-xs sm:text-sm font-extrabold shadow-md flex items-center justify-center gap-2 transition-all active:scale-95 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-                    isCutAction
-                      ? 'bg-red-600 hover:bg-red-700'
-                      : 'bg-emerald-600 hover:bg-emerald-700'
+                    !isCutAction
+                      ? 'bg-emerald-600 hover:bg-emerald-700'
+                      : isParkedBlock
+                      ? 'bg-slate-800 hover:bg-slate-900'
+                      : 'bg-red-600 hover:bg-red-700'
                   }`}
                 >
                   {loading ? (
@@ -256,15 +297,20 @@ export default function MotorControlModal({ vehiculo, onClose, onUpdated }) {
                       <Loader2 size={16} className="animate-spin" />
                       <span>Enviando al GPS...</span>
                     </>
-                  ) : isCutAction ? (
+                  ) : !isCutAction ? (
                     <>
-                      <PowerOff size={16} />
-                      <span>Confirmar Apagado</span>
+                      <Power size={16} />
+                      <span>Desbloquear Motor</span>
+                    </>
+                  ) : isParkedBlock ? (
+                    <>
+                      <Lock size={16} />
+                      <span>Bloquear Arranque</span>
                     </>
                   ) : (
                     <>
-                      <Power size={16} />
-                      <span>Restaurar Motor</span>
+                      <PowerOff size={16} />
+                      <span>Confirmar Apagado</span>
                     </>
                   )}
                 </button>
@@ -301,7 +347,7 @@ export default function MotorControlModal({ vehiculo, onClose, onUpdated }) {
                   >
                     <div className="min-w-0">
                       <span className={`font-extrabold ${c.accion === 'apagar_motor' ? 'text-red-700' : 'text-emerald-700'}`}>
-                        {c.accion === 'apagar_motor' ? '⛔ Apagar' : '✅ Restaurar'}
+                        {c.accion === 'apagar_motor' ? '🔒 Bloquear / Apagar' : '🔓 Desbloquear'}
                       </span>
                       <span className="text-slate-400 mx-1">·</span>
                       <span className="text-slate-600 truncate">{c.usuario_nombre || 'Usuario'}</span>

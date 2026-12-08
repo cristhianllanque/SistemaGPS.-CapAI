@@ -4,7 +4,7 @@ import axios from 'axios';
 import {
   Radio, Truck, Users, AlertTriangle, Link2, ShieldCheck, Building2,
   Map, Route, Car, Power, PowerOff, Gauge, Battery, Clock, UserCheck,
-  Calendar, Zap, MessageCircle, ChevronRight
+  Calendar, Zap, MessageCircle, ChevronRight, Lock, Unlock
 } from 'lucide-react';
 import { API_BASE_URL as API } from '../config';
 import { parseServerUTC, formatPeruDate, formatPeruTime } from '../utils/peruTime';
@@ -263,15 +263,35 @@ export default function DashboardHome() {
                       <button
                         type="button"
                         onClick={() => setMotorControlVehicle(vItem)}
-                        className={`h-12 px-3 rounded-2xl flex items-center justify-center gap-2 text-white text-xs sm:text-sm font-black shadow-sm active:scale-95 transition-all cursor-pointer ${
+                        className={`h-12 px-3 rounded-2xl flex items-center justify-center gap-2 text-xs sm:text-sm font-black active:scale-95 transition-all cursor-pointer ${
                           vItem.motor_cortado
-                            ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/25'
-                            : 'bg-red-600 hover:bg-red-700 shadow-red-600/25'
+                            ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm shadow-emerald-600/25'
+                            : isIgnitionOn
+                            ? 'bg-red-600 hover:bg-red-700 text-white shadow-sm shadow-red-600/25'
+                            : 'bg-slate-100 hover:bg-slate-200 text-slate-600 border border-slate-200'
                         }`}
-                        title={vItem.motor_cortado ? 'Habilitar / Restaurar Motor (DOUT1)' : 'Apagar Motor Remoto (DOUT1)'}
+                        title={
+                          vItem.motor_cortado
+                            ? 'Desbloquear Motor para encender con llave'
+                            : isIgnitionOn
+                            ? 'Apagar Motor Remotamente'
+                            : 'Bloquear Arranque (motor apagado)'
+                        }
                       >
-                        {vItem.motor_cortado ? <Power size={18} strokeWidth={2.4} /> : <PowerOff size={18} strokeWidth={2.4} />}
-                        <span>{vItem.motor_cortado ? 'Habilitar Motor' : 'Apagar Motor'}</span>
+                        {vItem.motor_cortado ? (
+                          <Unlock size={18} strokeWidth={2.4} />
+                        ) : isIgnitionOn ? (
+                          <PowerOff size={18} strokeWidth={2.4} />
+                        ) : (
+                          <Lock size={17} strokeWidth={2.1} />
+                        )}
+                        <span>
+                          {vItem.motor_cortado
+                            ? 'Desbloquear'
+                            : isIgnitionOn
+                            ? 'Apagar Motor'
+                            : 'Bloquear Motor'}
+                        </span>
                       </button>
                     )}
                   </div>

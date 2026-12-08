@@ -5,7 +5,7 @@ import axios from 'axios';
 import {
   Truck, Plus, Search, Edit2, Trash2, X, Check, AlertCircle, Building2,
   MapPin, User, BatteryCharging, Gauge, Compass, Map as MapIcon, Moon, Power, PowerOff,
-  Radio, RefreshCw, Car, Share2, RotateCcw
+  Radio, RefreshCw, Car, Share2, RotateCcw, Lock, Unlock
 } from 'lucide-react';
 import { API_BASE_URL as API, WS_BASE_URL, getAssetUrl } from '../config';
 import { readFlotaMessage, useLiveSync } from '../utils/liveSync';
@@ -619,11 +619,11 @@ export default function VehiclesPage() {
                                   </span>
                                 )}
 
-                                {/* Píldora de Motor Cortado si el relé DOUT1 está activado */}
+                                {/* Píldora de Motor Bloqueado si el relé DOUT1 está activado */}
                                 {v.motor_cortado && (
                                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-extrabold bg-red-100 text-red-700 border border-red-300">
-                                    <PowerOff size={12} />
-                                    <span>Motor Cortado</span>
+                                    <Lock size={12} />
+                                    <span>Motor Bloqueado</span>
                                   </span>
                                 )}
 
@@ -766,20 +766,30 @@ export default function VehiclesPage() {
                                 <button
                                   type="button"
                                   onClick={() => setMotorControlVehicle(v)}
-                                  className={`w-16 sm:w-[72px] py-2 px-1 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-white shadow-sm active:scale-95 transition-all cursor-pointer ${
+                                  className={`w-16 sm:w-[72px] py-2 px-1 rounded-2xl flex flex-col items-center justify-center gap-0.5 active:scale-95 transition-all cursor-pointer ${
                                     v.motor_cortado
-                                      ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/30'
-                                      : 'bg-red-600 hover:bg-red-700 shadow-red-600/30'
+                                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm shadow-emerald-600/30'
+                                      : isIgnitionOn
+                                      ? 'bg-red-600 hover:bg-red-700 text-white shadow-sm shadow-red-600/30'
+                                      : 'bg-slate-100 hover:bg-slate-200 text-slate-500 border border-slate-200'
                                   }`}
                                   title={
                                     v.motor_cortado
-                                      ? 'Habilitar / Restaurar encendido de motor (DOUT1)'
-                                      : 'Apagar motor remotamente (DOUT1 · ≤ 20 km/h)'
+                                      ? 'Motor bloqueado: toca para desbloquear y poder encender con tu llave'
+                                      : isIgnitionOn
+                                      ? 'Motor encendido: toca para apagar y bloquear el motor'
+                                      : 'Motor apagado: toca si deseas bloquear el arranque'
                                   }
                                 >
-                                  {v.motor_cortado ? <Power size={20} strokeWidth={2.4} /> : <PowerOff size={20} strokeWidth={2.4} />}
+                                  {v.motor_cortado ? (
+                                    <Unlock size={20} strokeWidth={2.4} />
+                                  ) : isIgnitionOn ? (
+                                    <PowerOff size={20} strokeWidth={2.4} />
+                                  ) : (
+                                    <Lock size={19} strokeWidth={2.1} />
+                                  )}
                                   <span className="text-[10px] font-black leading-tight tracking-tight">
-                                    {v.motor_cortado ? 'Habilitar' : 'Apagar'}
+                                    {v.motor_cortado ? 'Desbloq.' : isIgnitionOn ? 'Apagar' : 'Bloquear'}
                                   </span>
                                 </button>
                               )}
