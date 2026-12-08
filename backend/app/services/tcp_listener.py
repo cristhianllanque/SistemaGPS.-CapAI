@@ -19,6 +19,109 @@ LATEST_LIVE_TELEMETRY = {}
 RESGUARDO_IGNITION_NOTIFIED_AT = {}
 # Cooldown de 10 minutos (600 s) por vehículo para avisos informativos de exceso de velocidad (cero spam)
 SPEED_ALERT_COOLDOWN_SECONDS = 600
+# Registro de sockets TCP activos por IMEI para envío inmediato de comandos Codec 12 (corte/restauración motor DOUT1)
+ACTIVE_TCP_WRITERS = {}
+PENDING_CODEC12_FUTURES = {}
+
+
+def _mark_codec12_confirmed_in_db(dispositivo_id: int, response_text: str):
+    """Marca en BD el último comando enviado/pendiente como confirmado con la respuesta del GPS."""
+    try:
+        with SessionLocal() as db:
+            cmd = (
+                db.query(models.ComandoGPS)
+                .filter(
+                    models.ComandoGPS.dispositivo_id == dispositivo_id,
+                    models.ComandoGPS.estado.in_(["enviado", "pendiente"]),
+                )
+                .order_by(models.ComandoGPS.created_at.desc())
+                .first()
+            )
+            if not cmd:
+                return None
+            cmd.estado = "confirmado"
+            cmd.respuesta_gps = (response_text or "OK")[:250]
+            cmd.executed_at = datetime.utcnow()
+            veh = db.query(models.Vehiculo).filter_by(id=cmd.vehiculo_id).first()
+            if veh:
+                veh.motor_cortado = cmd.accion == "apagar_motor"
+            db.commit()
+            return {
+                "empresa_id": veh.empresa_id if veh else None,
+                "vehiculo_id": cmd.vehiculo_id,
+                "comando_id": cmd.id,
+                "motor_cortado": bool(veh.motor_cortado) if veh else (cmd.accion == "apagar_motor"),
+                "respuesta_gps": cmd.respuesta_gps,
+            }
+    except Exception as exc:
+        print(f"[TCP CODEC12 WARN] Error actualizando comando confirmado: {exc}", flush=True)
+        return None
+
+
+def _get_pending_commands_for_device(dispositivo_id: int):
+    try:
+        with SessionLocal() as db:
+            rows = (
+                db.query(models.ComandoGPS)
+                .filter(
+                    models.ComandoGPS.dispositivo_id == dispositivo_id,
+                    models.ComandoGPS.estado == "pendiente",
+                )
+                .order_by(models.ComandoGPS.created_at.asc())
+                .all()
+            )
+            items = [(r.id, r.comando) for r in rows]
+            if rows:
+                for r in rows:
+                    r.estado = "enviado"
+                db.commit()
+            return items
+    except Exception as exc:
+        print(f"[TCP CODEC12 WARN] Error leyendo comandos pendientes: {exc}", flush=True)
+        return []
+
+
+def send_codec12_command_sync(imei: str, command: str, timeout: float = 4.0):
+    """
+    Envía un comando Teltonika Codec 12 por el socket TCP activo del IMEI (sin gastar SMS).
+    Retorna tupla (estado, respuesta_gps):
+      - ('confirmado', 'DOUT1:1') si el GPS respondió en vivo
+      - ('enviado', None) si se despachó por TCP activo sin esperar ACK inmediato
+      - ('pendiente', None) si el GPS no tiene socket TCP abierto ahora (se enviará al reconectar)
+    """
+    entry = ACTIVE_TCP_WRITERS.get(imei)
+    if not entry:
+        return ("pendiente", None)
+    writer, loop = entry
+    if writer.is_closing() or loop.is_closed():
+        ACTIVE_TCP_WRITERS.pop(imei, None)
+        return ("pendiente", None)
+
+    packet = TeltonikaCodec8Parser.encode_codec12_command(command)
+
+    async def _send_and_wait():
+        fut = loop.create_future()
+        PENDING_CODEC12_FUTURES[imei] = fut
+        try:
+            writer.write(packet)
+            await writer.drain()
+            try:
+                resp = await asyncio.wait_for(fut, timeout=timeout)
+                return ("confirmado", resp)
+            except asyncio.TimeoutError:
+                return ("enviado", None)
+        except Exception as exc:
+            print(f"[TCP CODEC12] Error enviando comando a IMEI {imei}: {exc}", flush=True)
+            return ("pendiente", None)
+        finally:
+            if PENDING_CODEC12_FUTURES.get(imei) is fut:
+                PENDING_CODEC12_FUTURES.pop(imei, None)
+
+    try:
+        future = asyncio.run_coroutine_threadsafe(_send_and_wait(), loop)
+        return future.result(timeout=timeout + 2.0)
+    except Exception:
+        return ("pendiente", None)
 
 
 def _haversine_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -560,6 +663,7 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
     addr = writer.get_extra_info('peername')
     logger.info(f"New connection from {addr}")
     print(f"[TCP] Nueva conexión desde {addr}", flush=True)
+    imei = None
     
     try:
         # 1. Read IMEI packet: <2 bytes length> <length bytes ASCII string>
@@ -596,7 +700,19 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
         await writer.drain()
         
         dispositivo_id, owner_id = device_info
+        ACTIVE_TCP_WRITERS[imei] = (writer, asyncio.get_running_loop())
         manager.notify_sync(owner_id, {"type": "entity_updated", "entity": "dispositivos", "dispositivo_id": dispositivo_id})
+
+        # Despachar de inmediato cualquier comando Codec 12 en cola (ej. corte/restauración motor pendiente)
+        queued_cmds = await run_in_thread(_get_pending_commands_for_device, dispositivo_id)
+        for _cmd_id, cmd_str in queued_cmds:
+            try:
+                pkt = TeltonikaCodec8Parser.encode_codec12_command(cmd_str)
+                writer.write(pkt)
+                await writer.drain()
+                print(f"[TCP CODEC12] Comando en cola enviado a IMEI {imei}: {cmd_str}", flush=True)
+            except Exception as exc:
+                print(f"[TCP CODEC12 WARN] No se pudo enviar cola a {imei}: {exc}", flush=True)
 
         # 2. Receive AVL Data Loop with Streaming Buffer & Framing
         buffer = bytearray()
@@ -634,6 +750,28 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
                 del buffer[:total_packet_len]
                 
                 try:
+                    # Detectar respuestas Teltonika Codec 12 (0x0C) a comandos remotos (ej. setdigout 1 / 0)
+                    if len(packet_data) > 8 and packet_data[8] == 0x0C:
+                        c12_responses = TeltonikaCodec8Parser.parse_codec12_response(packet_data, verify_crc=True)
+                        resp_text = " | ".join(c12_responses) if c12_responses else "OK"
+                        print(f"[TCP CODEC12] Respuesta de IMEI {imei}: {resp_text}", flush=True)
+                        waiting_fut = PENDING_CODEC12_FUTURES.get(imei)
+                        if waiting_fut and not waiting_fut.done():
+                            waiting_fut.set_result(resp_text)
+                        confirmed_info = await run_in_thread(_mark_codec12_confirmed_in_db, dispositivo_id, resp_text)
+                        if confirmed_info and confirmed_info.get("empresa_id"):
+                            await manager.broadcast_flota(
+                                confirmed_info["empresa_id"],
+                                {
+                                    "type": "motor_control_updated",
+                                    "entity": "vehiculos",
+                                    "vehiculo_id": confirmed_info["vehiculo_id"],
+                                    "motor_cortado": confirmed_info["motor_cortado"],
+                                    "respuesta_gps": confirmed_info["respuesta_gps"],
+                                },
+                            )
+                        continue
+
                     # Parse packet and verify CRC-16
                     records = TeltonikaCodec8Parser.parse_avl_data(packet_data, verify_crc=True)
                     
@@ -883,6 +1021,8 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
     except Exception as e:
         print(f"[TCP] Error en handle_client para {addr}: {e}", flush=True)
     finally:
+        if imei and ACTIVE_TCP_WRITERS.get(imei, (None, None))[0] is writer:
+            ACTIVE_TCP_WRITERS.pop(imei, None)
         print(f"[TCP] Cerrando socket para {addr}", flush=True)
         try:
             writer.close()

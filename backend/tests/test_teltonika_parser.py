@@ -120,5 +120,19 @@ class TestTeltonikaParser(unittest.TestCase):
         with self.assertRaises(ValueError):
             TeltonikaCodec8Parser.parse_avl_data(corrupt_packet, verify_crc=True)
 
+    def test_codec12_encode_command_and_parse_response(self):
+        pkt = TeltonikaCodec8Parser.encode_codec12_command("setdigout 1")
+        self.assertEqual(pkt[:4], b'\x00\x00\x00\x00')
+        self.assertEqual(pkt[8], 0x0C)
+        self.assertIn(b'setdigout 1', pkt)
+
+        # Build valid Codec 12 response packet (type 0x06) from GPS: "DOUT1:1"
+        resp_bytes = b"DOUT1:1"
+        data_part = b'\x0c\x01\x06' + struct.pack('>I', len(resp_bytes)) + resp_bytes + b'\x01'
+        crc = TeltonikaCodec8Parser.calculate_crc16(data_part)
+        resp_pkt = b'\x00\x00\x00\x00' + struct.pack('>I', len(data_part)) + data_part + struct.pack('>I', crc)
+        parsed = TeltonikaCodec8Parser.parse_codec12_response(resp_pkt, verify_crc=True)
+        self.assertEqual(parsed, ["DOUT1:1"])
+
 if __name__ == '__main__':
     unittest.main()

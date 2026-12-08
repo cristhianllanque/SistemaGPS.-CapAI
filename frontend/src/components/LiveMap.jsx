@@ -6,7 +6,6 @@ import { AlertTriangle, Navigation, RotateCcw, Compass, X, ExternalLink, LocateF
 import { hasValidPosition } from '../utils/fleet';
 import { parseServerUTC, formatPeruTime, formatPeruDateTime } from '../utils/peruTime';
 import { useVehicleAddresses } from '../utils/reverseGeocode';
-import ResguardoButton from './ResguardoButton';
 
 // Ícono vectorial limpio de carrito/vehículo (mismo estilo de Mis Vehículos)
 const CAR_SVG_ICON = `
@@ -417,18 +416,8 @@ export default function LiveMap({
         )}
       </div>
 
-      {/* ACCESO DIRECTO ESCUDO MODO RESGUARDO + SELECTOR DE CAPAS (Sol / Luna / Satélite) al costado derecho */}
+      {/* SELECTOR DE CAPAS (Sol / Luna / Satélite) al costado derecho */}
       <div className="absolute bottom-16 md:bottom-6 right-3 md:right-4 z-[900] pointer-events-auto flex flex-col items-center gap-2">
-        {(trackedVehicle || vehiculos?.[0]) && (
-          <div className="w-10 h-10 flex items-center justify-center">
-            <ResguardoButton
-              vehiculo={trackedVehicle || vehiculos[0]}
-              size="md"
-              darkSurface
-            />
-          </div>
-        )}
-
         <div className="w-10 bg-slate-900/90 backdrop-blur-md p-1 rounded-2xl shadow-2xl border border-white/15 flex flex-col items-center gap-1">
           <button
             type="button"

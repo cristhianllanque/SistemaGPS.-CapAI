@@ -4,7 +4,7 @@ import { useWebSocket } from 'react-use-websocket/dist/lib/use-websocket';
 import axios from 'axios';
 import {
   Truck, Plus, Search, Edit2, Trash2, X, Check, AlertCircle, Building2,
-  MapPin, User, BatteryCharging, Gauge, Compass, Map as MapIcon, Moon, Power,
+  MapPin, User, BatteryCharging, Gauge, Compass, Map as MapIcon, Moon, Power, PowerOff,
   Radio, RefreshCw, Car, Share2, RotateCcw
 } from 'lucide-react';
 import { API_BASE_URL as API, WS_BASE_URL, getAssetUrl } from '../config';
@@ -13,6 +13,7 @@ import { hasValidPosition, useFleetVehicles, vehicleConnectionLabel } from '../u
 import { useVehicleAddresses } from '../utils/reverseGeocode';
 import { parseServerUTC } from '../utils/peruTime';
 import ResguardoButton from './ResguardoButton';
+import MotorControlModal from './MotorControlModal';
 
 const TIPOS = ['minivan', 'bus', 'camioneta', 'sedan', 'otro'];
 
@@ -63,6 +64,7 @@ export default function VehiclesPage() {
 
   const [empresas, setEmpresas] = useState([]);
   const [selectedEmpresaFilter, setSelectedEmpresaFilter] = useState('');
+  const [motorControlVehicle, setMotorControlVehicle] = useState(null);
   const [showArchived, setShowArchived] = useState(false);
   const [changingVehicle, setChangingVehicle] = useState(false);
   const [showModal, setShowModal] = useState(false);
@@ -613,6 +615,14 @@ export default function VehiclesPage() {
                                   </span>
                                 )}
 
+                                {/* Píldora de Motor Cortado si el relé DOUT1 está activado */}
+                                {v.motor_cortado && (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-extrabold bg-red-100 text-red-700 border border-red-300">
+                                    <PowerOff size={12} />
+                                    <span>Motor Cortado</span>
+                                  </span>
+                                )}
+
                                 {/* Píldora de Velocidad */}
                                 <span
                                   className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-bold border ${
@@ -669,6 +679,22 @@ export default function VehiclesPage() {
 
                                 <div className="flex items-center gap-1.5 flex-wrap" onClick={(e) => e.stopPropagation()}>
                                   <ResguardoButton vehiculo={v} size="sm" />
+
+                                  {v.dispositivo?.tiene_corte_motor && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setMotorControlVehicle(v)}
+                                      className={`px-2.5 py-1.5 rounded-lg text-xs font-extrabold flex items-center gap-1 shadow-2xs transition-all active:scale-95 cursor-pointer ${
+                                        v.motor_cortado
+                                          ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                          : 'bg-red-600 hover:bg-red-700 text-white'
+                                      }`}
+                                      title={v.motor_cortado ? 'Restaurar encendido de motor (DOUT1)' : 'Apagar motor remotamente (DOUT1 · ≤ 20 km/h)'}
+                                    >
+                                      {v.motor_cortado ? <Power size={13} /> : <PowerOff size={13} />}
+                                      <span>{v.motor_cortado ? 'Restaurar Motor' : 'Apagar Motor'}</span>
+                                    </button>
+                                  )}
 
                                   <button
                                     type="button"
@@ -1045,6 +1071,14 @@ export default function VehiclesPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {motorControlVehicle && (
+        <MotorControlModal
+          vehiculo={motorControlVehicle}
+          onClose={() => setMotorControlVehicle(null)}
+          onUpdated={() => fetchData()}
+        />
       )}
     </div>
   );

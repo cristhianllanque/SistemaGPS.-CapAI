@@ -247,3 +247,58 @@ class TeltonikaCodec8Parser:
         Generates the 4-byte acknowledgment response in Big-Endian.
         """
         return struct.pack('>I', records_count)
+
+    @staticmethod
+    def encode_codec12_command(command: str) -> bytes:
+        """
+        Codifica un comando GPRS oficial Teltonika Codec 12 (ej. 'setdigout 1' / 'setdigout 0')
+        con preámbulo de 4 bytes, longitud de datos y CRC-16 IBM (0xA001).
+        """
+        cmd_bytes = command.strip().encode('ascii')
+        # Codec ID (0x0C) + Command Qty 1 (0x01) + Type Command (0x05) + Cmd Size (4B) + Cmd + Command Qty 2 (0x01)
+        data_part = (
+            b'\x0c\x01\x05'
+            + struct.pack('>I', len(cmd_bytes))
+            + cmd_bytes
+            + b'\x01'
+        )
+        crc = TeltonikaCodec8Parser.calculate_crc16(data_part)
+        return b'\x00\x00\x00\x00' + struct.pack('>I', len(data_part)) + data_part + struct.pack('>I', crc)
+
+    @staticmethod
+    def parse_codec12_response(data: bytes, verify_crc: bool = True) -> list[str]:
+        """
+        Decodifica una trama de respuesta Teltonika Codec 12 (Codec ID 0x0C, Type 0x06)
+        enviada por el GPS al ejecutar un comando remoto (ej. 'DOUT1:1').
+        """
+        if len(data) < 19:
+            return []
+        preamble = struct.unpack('>I', data[:4])[0]
+        if preamble != 0:
+            raise ValueError(f"Invalid Codec 12 preamble: {hex(preamble)}")
+        data_length = struct.unpack('>I', data[4:8])[0]
+        if verify_crc and len(data) >= 8 + data_length + 4:
+            data_part = data[8:8 + data_length]
+            received_crc = struct.unpack('>I', data[8 + data_length:8 + data_length + 4])[0]
+            computed_crc = TeltonikaCodec8Parser.calculate_crc16(data_part)
+            if received_crc != computed_crc:
+                raise ValueError(f"Codec 12 CRC mismatch: computed {hex(computed_crc)}, received {hex(received_crc)}")
+        if data[8] != 0x0C:
+            raise ValueError(f"Not a Codec 12 packet: {hex(data[8])}")
+        qty1 = data[9]
+        offset = 10
+        responses = []
+        for _ in range(qty1):
+            if offset + 5 > 8 + data_length:
+                break
+            msg_type = data[offset]
+            offset += 1
+            msg_len = struct.unpack('>I', data[offset:offset + 4])[0]
+            offset += 4
+            if offset + msg_len > 8 + data_length:
+                break
+            text = data[offset:offset + msg_len].decode('ascii', errors='replace').strip()
+            offset += msg_len
+            if msg_type == 0x06:
+                responses.append(text)
+        return responses

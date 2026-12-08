@@ -665,6 +665,173 @@ def confirmar_encendido_no_autorizado(
     return out
 
 
+@router.post("/{vehiculo_id}/motor-control")
+def controlar_motor_remoto(
+    vehiculo_id: int,
+    payload: schemas.MotorControlRequest,
+    db: Session = Depends(get_db),
+    current_user: models.Usuario = Depends(get_current_user),
+):
+    """
+    Apaga (corta combustible/encendido vía DOUT1: `setdigout 1`) o restaura (`setdigout 0`) el motor
+    de un vehículo Teltonika (FMC920 pin blanco / FMC130 DOUT1) por Codec 12 sobre GPRS/TCP.
+    Medidas de seguridad obligatorias:
+      1. Contraseña del usuario autenticado obligatoria.
+      2. Solo habilitado si el GPS tiene activado `tiene_corte_motor = True` (relé instalado).
+      3. Protección vial: bloquea el apagado si el vehículo circula a más de 20 km/h.
+      4. Auditoría completa en `comandos_gps` + cola automática si el GPS reconecta segundos después.
+    """
+    from app.core.security import verify_password
+    from app.services.tcp_listener import LATEST_LIVE_TELEMETRY, send_codec12_command_sync
+
+    if not verify_password(payload.password, current_user.password_hash):
+        raise HTTPException(status_code=403, detail="Contraseña incorrecta. Verifica tu clave para autorizar el comando.")
+
+    vehiculo = (
+        db.query(models.Vehiculo)
+        .options(joinedload(models.Vehiculo.dispositivo))
+        .filter(models.Vehiculo.id == vehiculo_id, models.Vehiculo.activo == True)
+        .first()
+    )
+    if not vehiculo:
+        raise HTTPException(status_code=404, detail="Vehículo no encontrado")
+    if current_user.rol != "superadmin" and vehiculo.empresa_id != current_user.empresa_id:
+        raise HTTPException(status_code=403, detail="No tienes permisos sobre este vehículo")
+    if not vehiculo.dispositivo or not vehiculo.dispositivo.activo:
+        raise HTTPException(status_code=400, detail="Este vehículo no tiene un dispositivo GPS activo vinculado.")
+    if not vehiculo.dispositivo.tiene_corte_motor:
+        raise HTTPException(
+            status_code=400,
+            detail="Este GPS no tiene habilitado el relé de corte de motor (DOUT1). Actívalo en Dispositivos GPS cuando instales el relé.",
+        )
+
+    # Verificar velocidad actual en vivo para protección vial (> 20 km/h bloquea el corte de motor)
+    now_utc = datetime.utcnow()
+    current_speed = 0
+    live_mem = LATEST_LIVE_TELEMETRY.get((vehiculo.id, vehiculo.dispositivo_id)) or {}
+    if live_mem.get("timestamp_dt") and abs((now_utc - live_mem["timestamp_dt"]).total_seconds()) <= 900:
+        current_speed = int(live_mem.get("velocidad") or 0)
+    else:
+        last_lec = (
+            db.query(models.LecturaGPS.velocidad, models.LecturaGPS.timestamp)
+            .filter(models.LecturaGPS.vehiculo_id == vehiculo.id)
+            .order_by(models.LecturaGPS.timestamp.desc())
+            .first()
+        )
+        if last_lec and last_lec[1] and abs((now_utc - last_lec[1]).total_seconds()) <= 900:
+            current_speed = int(last_lec[0] or 0)
+
+    is_cut = payload.accion == "apagar"
+    if is_cut and current_speed > 20:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Bloqueo de seguridad vial: el vehículo circula a {current_speed} km/h. Por seguridad solo se permite apagar el motor a 20 km/h o menos.",
+        )
+
+    comando_str = "setdigout 1" if is_cut else "setdigout 0"
+    accion_db = "apagar_motor" if is_cut else "encender_motor"
+
+    cmd_row = models.ComandoGPS(
+        vehiculo_id=vehiculo.id,
+        dispositivo_id=vehiculo.dispositivo_id,
+        usuario_id=current_user.id,
+        accion=accion_db,
+        comando=comando_str,
+        estado="pendiente",
+        velocidad_al_solicitar=current_speed,
+        created_at=now_utc,
+    )
+    db.add(cmd_row)
+    db.flush()
+
+    # Intentar despacho inmediato por socket TCP Codec 12 activo (0 gasto de SMS)
+    delivery_status, gps_response = send_codec12_command_sync(vehiculo.dispositivo.imei, comando_str, timeout=4.0)
+    cmd_row.estado = delivery_status
+    if gps_response:
+        cmd_row.respuesta_gps = gps_response[:250]
+    if delivery_status in {"confirmado", "enviado"}:
+        cmd_row.executed_at = datetime.utcnow()
+        vehiculo.motor_cortado = is_cut
+    else:
+        # En cola: marcar intención pendiente y se ejecutará apenas el GPS reconecte al puerto 5000
+        vehiculo.motor_cortado = is_cut
+
+    db.commit()
+    db.refresh(cmd_row)
+
+    manager.notify_sync(
+        vehiculo.empresa_id,
+        {
+            "type": "motor_control_updated",
+            "entity": "vehiculos",
+            "vehiculo_id": vehiculo.id,
+            "placa": vehiculo.placa,
+            "motor_cortado": bool(vehiculo.motor_cortado),
+            "comando_estado": cmd_row.estado,
+            "respuesta_gps": cmd_row.respuesta_gps,
+        },
+    )
+
+    if delivery_status == "confirmado":
+        msg = (
+            f"Motor apagado y confirmado por el GPS ({gps_response or 'DOUT1=1'})."
+            if is_cut
+            else f"Motor restaurado y confirmado por el GPS ({gps_response or 'DOUT1=0'})."
+        )
+    elif delivery_status == "enviado":
+        msg = (
+            "Comando de apagado enviado al GPS en vivo (DOUT1 activado)."
+            if is_cut
+            else "Comando de restauración enviado al GPS en vivo (DOUT1 liberado)."
+        )
+    else:
+        msg = (
+            "GPS sin conexión TCP en este instante: el comando de apagado quedó en cola y se ejecutará automáticamente apenas reconecte."
+            if is_cut
+            else "GPS sin conexión TCP en este instante: el comando de restauración quedó en cola y se ejecutará apenas reconecte."
+        )
+
+    return {
+        "status": "ok",
+        "comando_id": cmd_row.id,
+        "accion": payload.accion,
+        "comando": comando_str,
+        "estado": cmd_row.estado,
+        "respuesta_gps": cmd_row.respuesta_gps,
+        "motor_cortado": bool(vehiculo.motor_cortado),
+        "velocidad_actual": current_speed,
+        "message": msg,
+    }
+
+
+@router.get("/{vehiculo_id}/comandos", response_model=List[schemas.ComandoGPSOut])
+def listar_comandos_vehiculo(
+    vehiculo_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.Usuario = Depends(get_current_user),
+):
+    vehiculo = db.query(models.Vehiculo).filter(models.Vehiculo.id == vehiculo_id).first()
+    if not vehiculo:
+        raise HTTPException(status_code=404, detail="Vehículo no encontrado")
+    if current_user.rol != "superadmin" and vehiculo.empresa_id != current_user.empresa_id:
+        raise HTTPException(status_code=403, detail="No tienes permisos sobre este vehículo")
+    rows = (
+        db.query(models.ComandoGPS)
+        .options(joinedload(models.ComandoGPS.usuario))
+        .filter(models.ComandoGPS.vehiculo_id == vehiculo_id)
+        .order_by(models.ComandoGPS.created_at.desc())
+        .limit(12)
+        .all()
+    )
+    out = []
+    for r in rows:
+        item = schemas.ComandoGPSOut.model_validate(r)
+        if r.usuario:
+            item.usuario_nombre = r.usuario.nombre
+        out.append(item)
+    return out
+
+
 @router.get("/{vehiculo_id}/historial", response_model=schemas.HistorialResponse)
 def get_historial(
     vehiculo_id: int,

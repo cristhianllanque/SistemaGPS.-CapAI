@@ -92,6 +92,7 @@ const emptyForm = {
   fecha_activacion_sim: getTodayISO(),
   fecha_vencimiento_sim: addMonthsToDateISO(getTodayISO(), 12),
   tiene_boton_panico: true,
+  tiene_corte_motor: false,
   fecha_compra: '', notas: ''
 };
 
@@ -207,6 +208,7 @@ export default function DevicesPage() {
       fecha_activacion_sim: d.fecha_activacion_sim || '',
       fecha_vencimiento_sim: d.fecha_vencimiento_sim || '',
       tiene_boton_panico: d.tiene_boton_panico,
+      tiene_corte_motor: Boolean(d.tiene_corte_motor),
       fecha_compra: d.fecha_compra || '', notas: d.notas || ''
     });
     setError('');
@@ -731,12 +733,18 @@ export default function DevicesPage() {
                   <input type="date" value={form.fecha_compra} onChange={(e) => setForm({ ...form, fecha_compra: e.target.value })}
                     className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
                 </div>
-                <div className="flex items-end">
-                  <label className="flex items-center gap-3 cursor-pointer p-2">
+                <div className="flex flex-col justify-end gap-1.5">
+                  <label className="flex items-center gap-2.5 cursor-pointer px-2 py-1">
                     <input type="checkbox" checked={form.tiene_boton_panico}
                       onChange={(e) => setForm({ ...form, tiene_boton_panico: e.target.checked })}
                       className="w-4 h-4 text-blue-600 rounded" />
-                    <span className="text-sm font-medium text-slate-700">Tiene botón de pánico</span>
+                    <span className="text-xs sm:text-sm font-medium text-slate-700">Tiene botón de pánico (SOS)</span>
+                  </label>
+                  <label className="flex items-center gap-2.5 cursor-pointer px-2 py-1">
+                    <input type="checkbox" checked={form.tiene_corte_motor}
+                      onChange={(e) => setForm({ ...form, tiene_corte_motor: e.target.checked })}
+                      className="w-4 h-4 text-red-600 rounded" />
+                    <span className="text-xs sm:text-sm font-medium text-slate-700">Tiene corte de motor (Relé DOUT1)</span>
                   </label>
                 </div>
               </div>

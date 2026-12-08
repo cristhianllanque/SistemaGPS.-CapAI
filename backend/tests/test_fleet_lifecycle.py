@@ -632,3 +632,93 @@ class TestFleetLifecycle(unittest.TestCase):
         self.assertIsNotNone(s3["speed_alert_info"])
         self.assertEqual(s3["speed_alert_info"]["velocidad"], 108)
         self.assertEqual(len(alertas_api.get_alertas_historial(None, self.db, user_origin)), 2)
+
+    def test_motor_control_enforces_password_relay_flag_and_20kmh_road_safety(self):
+        self.link(self.first)
+        from fastapi import HTTPException
+        from app.core.security import get_password_hash
+
+        owner = models.Usuario(
+            nombre="Dueño Motor", email="motor_owner@flota.com", rol="admin",
+            empresa=self.origin, password_hash=get_password_hash("ClaveSegura123"), activo=True,
+        )
+        other_user = models.Usuario(
+            nombre="Otro Usuario", email="motor_other@flota.com", rol="admin",
+            empresa=self.destination, password_hash=get_password_hash("ClaveSegura123"), activo=True,
+        )
+        self.db.add_all([owner, other_user])
+        self.db.commit()
+
+        # 1) Contraseña incorrecta -> 403
+        with self.assertRaises(HTTPException) as ctx1:
+            vehiculos.controlar_motor_remoto(
+                self.first.id,
+                schemas.MotorControlRequest(accion="apagar", password="MalPassword"),
+                self.db,
+                owner,
+            )
+        self.assertEqual(ctx1.exception.status_code, 403)
+
+        # 2) Sin relé habilitado (tiene_corte_motor=False) -> 400
+        with self.assertRaises(HTTPException) as ctx2:
+            vehiculos.controlar_motor_remoto(
+                self.first.id,
+                schemas.MotorControlRequest(accion="apagar", password="ClaveSegura123"),
+                self.db,
+                owner,
+            )
+        self.assertEqual(ctx2.exception.status_code, 400)
+
+        # Habilitar relé DOUT1 en el dispositivo
+        dev = self.db.query(models.Dispositivo).filter_by(id=self.device_id).first()
+        dev.tiene_corte_motor = True
+        self.db.commit()
+
+        # 3) Aislamiento de otra empresa -> 403
+        with self.assertRaises(HTTPException) as ctx_iso:
+            vehiculos.controlar_motor_remoto(
+                self.first.id,
+                schemas.MotorControlRequest(accion="apagar", password="ClaveSegura123"),
+                self.db,
+                other_user,
+            )
+        self.assertEqual(ctx_iso.exception.status_code, 403)
+
+        # 4) Velocidad > 20 km/h (ej. 55 km/h) -> bloqueo de seguridad vial 409
+        t_fast = datetime.utcnow() + timedelta(seconds=2)
+        fast_rec = self.record(t_fast, satellites=10, latitude=-15.4980, longitude=-70.1330)
+        fast_rec["speed"] = 55
+        tcp_listener.save_records_to_db(self.device_id, self.imei, [fast_rec])
+        with self.assertRaises(HTTPException) as ctx_speed:
+            vehiculos.controlar_motor_remoto(
+                self.first.id,
+                schemas.MotorControlRequest(accion="apagar", password="ClaveSegura123"),
+                self.db,
+                owner,
+            )
+        self.assertEqual(ctx_speed.exception.status_code, 409)
+
+        # 5) Velocidad <= 20 km/h (ej. 0 km/h) -> comando aprobado, en cola y auditado en comandos_gps
+        stop_rec = self.record(t_fast + timedelta(seconds=5), satellites=10, latitude=-15.4980, longitude=-70.1330)
+        stop_rec["speed"] = 0
+        tcp_listener.save_records_to_db(self.device_id, self.imei, [stop_rec])
+        res_cut = vehiculos.controlar_motor_remoto(
+            self.first.id,
+            schemas.MotorControlRequest(accion="apagar", password="ClaveSegura123"),
+            self.db,
+            owner,
+        )
+        self.assertTrue(res_cut["motor_cortado"])
+        self.assertEqual(res_cut["comando"], "setdigout 1")
+
+        # 6) Restaurar motor -> setdigout 0
+        res_restore = vehiculos.controlar_motor_remoto(
+            self.first.id,
+            schemas.MotorControlRequest(accion="encender", password="ClaveSegura123"),
+            self.db,
+            owner,
+        )
+        self.assertFalse(res_restore["motor_cortado"])
+        self.assertEqual(res_restore["comando"], "setdigout 0")
+        cmds = vehiculos.listar_comandos_vehiculo(self.first.id, self.db, owner)
+        self.assertEqual(len(cmds), 2)

@@ -235,6 +235,7 @@ class DispositivoCreate(BaseModel):
     fecha_activacion_sim: Optional[date] = None
     fecha_vencimiento_sim: Optional[date] = None
     tiene_boton_panico: bool = True
+    tiene_corte_motor: bool = False
     fecha_compra: Optional[date] = None
     notas: Optional[str] = None
 
@@ -261,6 +262,7 @@ class DispositivoUpdate(BaseModel):
     fecha_activacion_sim: Optional[date] = None
     fecha_vencimiento_sim: Optional[date] = None
     tiene_boton_panico: Optional[bool] = None
+    tiene_corte_motor: Optional[bool] = None
     fecha_compra: Optional[date] = None
     notas: Optional[str] = None
     estado: Optional[str] = None
@@ -290,6 +292,7 @@ class DispositivoOut(BaseModel):
     fecha_activacion_sim: Optional[date] = None
     fecha_vencimiento_sim: Optional[date] = None
     tiene_boton_panico: bool
+    tiene_corte_motor: Optional[bool] = False
     fecha_compra: Optional[date] = None
     notas: Optional[str] = None
     estado: str
@@ -372,6 +375,24 @@ class VehiculoResguardoToggle(BaseModel):
     activo: bool
     radio_m: Optional[int] = Field(20, ge=10, le=500)
 
+class MotorControlRequest(BaseModel):
+    accion: str = Field(..., pattern=r"^(apagar|encender)$")
+    password: str = Field(..., min_length=1)
+
+class ComandoGPSOut(BaseModel):
+    id: int
+    vehiculo_id: int
+    accion: str
+    comando: str
+    estado: str
+    respuesta_gps: Optional[str] = None
+    velocidad_al_solicitar: Optional[int] = None
+    usuario_nombre: Optional[str] = None
+    created_at: OptionalUTCDateTime = None
+    executed_at: OptionalUTCDateTime = None
+    class Config:
+        from_attributes = True
+
 class LecturaGPSBase(BaseModel):
     latitud: Optional[float] = None
     longitud: Optional[float] = None
@@ -391,6 +412,8 @@ class DispositivoMini(BaseModel):
     id: int
     imei: str
     modelo: str
+    tiene_boton_panico: Optional[bool] = True
+    tiene_corte_motor: Optional[bool] = False
     class Config:
         from_attributes = True
 
@@ -426,6 +449,7 @@ class VehiculoOut(BaseModel):
     resguardo_lng: Optional[float] = None
     resguardo_radio_m: Optional[int] = 20
     resguardo_activado_at: OptionalUTCDateTime = None
+    motor_cortado: Optional[bool] = False
     conductor_id: Optional[int] = None
     dispositivo: Optional[DispositivoMini] = None
     conductor: Optional[ConductorMini] = None

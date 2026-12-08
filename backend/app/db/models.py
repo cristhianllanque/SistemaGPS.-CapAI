@@ -63,6 +63,7 @@ class Dispositivo(Base):
     fecha_activacion_sim = Column(Date, nullable=True)
     fecha_vencimiento_sim = Column(Date, nullable=True)
     tiene_boton_panico = Column(Boolean, default=True)
+    tiene_corte_motor = Column(Boolean, default=False)
     fecha_compra = Column(Date)
     notas = Column(Text)
     estado = Column(Enum('disponible', 'instalado', 'mantenimiento', 'baja'), default='disponible')
@@ -117,6 +118,7 @@ class Vehiculo(Base):
     resguardo_lng = Column(Float, nullable=True)
     resguardo_radio_m = Column(Integer, default=20)
     resguardo_activado_at = Column(DateTime, nullable=True)
+    motor_cortado = Column(Boolean, default=False)
 
     empresa = relationship("Empresa", back_populates="vehiculos")
     dispositivo = relationship("Dispositivo", back_populates="vehiculo")
@@ -185,6 +187,25 @@ class UsuarioResguardo(Base):
     __table_args__ = (
         Index("ix_usuario_resguardo_user_veh", "usuario_id", "vehiculo_id", unique=True),
     )
+
+    usuario = relationship("Usuario")
+    vehiculo = relationship("Vehiculo")
+
+
+class ComandoGPS(Base):
+    """Auditoría y cola de comandos Codec 12 (ej. corte/restauración de motor DOUT1) enviados al GPS Teltonika."""
+    __tablename__ = "comandos_gps"
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    vehiculo_id = Column(Integer, ForeignKey("vehiculos.id"), nullable=False, index=True)
+    dispositivo_id = Column(Integer, ForeignKey("dispositivos.id"), nullable=False, index=True)
+    usuario_id = Column(Integer, ForeignKey("usuarios.id"), nullable=False)
+    accion = Column(String(30), nullable=False)
+    comando = Column(String(120), nullable=False)
+    estado = Column(String(20), default="pendiente", index=True)
+    respuesta_gps = Column(String(255), nullable=True)
+    velocidad_al_solicitar = Column(SmallInteger, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    executed_at = Column(DateTime, nullable=True)
 
     usuario = relationship("Usuario")
     vehiculo = relationship("Vehiculo")

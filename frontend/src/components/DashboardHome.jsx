@@ -15,6 +15,7 @@ import {
   obtenerEtiquetaPlan
 } from './SuscripcionControl';
 import ResguardoButton from './ResguardoButton';
+import MotorControlModal from './MotorControlModal';
 
 export default function DashboardHome() {
   const navigate = useNavigate();
@@ -53,6 +54,7 @@ export default function DashboardHome() {
   const [selectedEmpresa, setSelectedEmpresa] = useState('');
   const [loading, setLoading] = useState(() => !isParticular);
   const [suscripcionModalItem, setSuscripcionModalItem] = useState(null);
+  const [motorControlVehicle, setMotorControlVehicle] = useState(null);
 
   const fetchEmpresasList = React.useCallback(() => {
     const activeTok = localStorage.getItem('token') || token;
@@ -241,6 +243,21 @@ export default function DashboardHome() {
                           );
                         }}
                       />
+                      {vItem.dispositivo?.tiene_corte_motor && (
+                        <button
+                          type="button"
+                          onClick={() => setMotorControlVehicle(vItem)}
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 text-white shadow-sm active:scale-95 transition-all cursor-pointer ${
+                            vItem.motor_cortado
+                              ? 'bg-emerald-600 hover:bg-emerald-700'
+                              : 'bg-red-600 hover:bg-red-700'
+                          }`}
+                          title={vItem.motor_cortado ? 'Restaurar Motor (DOUT1)' : 'Apagar Motor Remoto (DOUT1)'}
+                          aria-label={vItem.motor_cortado ? 'Restaurar Motor' : 'Apagar Motor'}
+                        >
+                          {vItem.motor_cortado ? <Power size={17} /> : <PowerOff size={17} />}
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => navigate(`/monitoreo?vehiculo=${vItem.id}`)}
@@ -356,6 +373,19 @@ export default function DashboardHome() {
             </div>
           </button>
         </div>
+
+        {motorControlVehicle && (
+          <MotorControlModal
+            vehiculo={motorControlVehicle}
+            onClose={() => setMotorControlVehicle(null)}
+            onUpdated={(patch) => {
+              setMisVehiculos((prev) =>
+                prev.map((item) => (item.id === motorControlVehicle.id ? { ...item, ...patch } : item))
+              );
+              fetchStats(true);
+            }}
+          />
+        )}
       </div>
     );
   }

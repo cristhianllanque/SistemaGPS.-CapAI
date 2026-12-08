@@ -634,7 +634,7 @@ export default function Layout() {
         applyAlertResolved(message);
         return;
       }
-      if (['entity_updated', 'empresa_updated'].includes(message.type)) {
+      if (['entity_updated', 'empresa_updated', 'motor_control_updated'].includes(message.type)) {
         emitLiveSync(message);
       }
     },

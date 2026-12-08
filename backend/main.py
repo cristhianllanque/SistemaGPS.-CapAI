@@ -49,6 +49,8 @@ def ensure_subscription_columns():
                     conn.execute(text("ALTER TABLE dispositivos ADD COLUMN fecha_vencimiento_sim DATE NULL"))
                 if "apn_sim" not in dcols:
                     conn.execute(text("ALTER TABLE dispositivos ADD COLUMN apn_sim VARCHAR(100) NULL"))
+                if "tiene_corte_motor" not in dcols:
+                    conn.execute(text("ALTER TABLE dispositivos ADD COLUMN tiene_corte_motor BOOLEAN DEFAULT FALSE"))
                 if engine.dialect.name in {"mysql", "mariadb"}:
                     conn.execute(text("ALTER TABLE dispositivos MODIFY COLUMN numero_sim VARCHAR(30) NULL"))
             if "alertas_panico" in tables:
@@ -78,6 +80,8 @@ def ensure_vehicle_lifecycle_columns():
             conn.execute(text("ALTER TABLE vehiculos ADD COLUMN resguardo_radio_m INT DEFAULT 50"))
         if "resguardo_activado_at" not in columns:
             conn.execute(text("ALTER TABLE vehiculos ADD COLUMN resguardo_activado_at DATETIME NULL"))
+        if "motor_cortado" not in columns:
+            conn.execute(text("ALTER TABLE vehiculos ADD COLUMN motor_cortado BOOLEAN DEFAULT FALSE"))
 
 ensure_vehicle_lifecycle_columns()
 
