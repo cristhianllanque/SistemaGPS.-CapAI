@@ -15,11 +15,22 @@ def list_dispositivos(
     estado: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
     db: Session = Depends(get_db),
-    current_user: models.Usuario = Depends(get_current_user)
+    current_user: models.Usuario = Depends(get_current_user),
+    distribuidor_id: Optional[int] = None,
+    scope: Optional[str] = None,
 ):
     query = db.query(models.Dispositivo).filter(models.Dispositivo.activo == True)
-    if current_user.rol != 'superadmin':
+    if current_user.rol == 'distribuidor':
+        query = query.filter(models.Dispositivo.distribuidor_id == current_user.distribuidor_id)
+    elif current_user.rol != 'superadmin':
         query = query.filter(models.Dispositivo.empresa_id == current_user.empresa_id)
+    else:
+        if scope == 'copai':
+            query = query.filter(models.Dispositivo.distribuidor_id.is_(None))
+        elif scope == 'distribuidores':
+            query = query.filter(models.Dispositivo.distribuidor_id.isnot(None))
+        if distribuidor_id is not None:
+            query = query.filter(models.Dispositivo.distribuidor_id == distribuidor_id)
     if estado:
         if estado in ('asignado', 'instalado'):
             query = query.filter(models.Dispositivo.estado.in_(['asignado', 'instalado']))
@@ -52,6 +63,8 @@ def list_dispositivos(
             data.empresa_nombre = d.empresa.nombre
         elif d.vehiculo and d.vehiculo.empresa:
             data.empresa_nombre = d.vehiculo.empresa.nombre
+        if d.distribuidor:
+            data.distribuidor_nombre = d.distribuidor.nombre
         result.append(data)
     return result
 
@@ -60,20 +73,40 @@ def list_dispositivos(
 def list_dispositivos_disponibles(
     empresa_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
-    current_user: models.Usuario = Depends(get_current_user)
+    current_user: models.Usuario = Depends(get_current_user),
+    distribuidor_id: Optional[int] = None,
+    solo_central: bool = False,
 ):
     query = db.query(models.Dispositivo).filter(
         models.Dispositivo.estado == 'disponible',
         models.Dispositivo.activo == True
     )
-    if current_user.rol != 'superadmin':
+    if current_user.rol == 'distribuidor':
+        query = query.filter(models.Dispositivo.distribuidor_id == current_user.distribuidor_id)
+    elif current_user.rol != 'superadmin':
         query = query.filter(models.Dispositivo.empresa_id == current_user.empresa_id)
-    elif empresa_id:
-        query = query.filter(
-            (models.Dispositivo.empresa_id == empresa_id) | (models.Dispositivo.empresa_id == None)
-        )
+    else:
+        if solo_central:
+            query = query.filter(models.Dispositivo.distribuidor_id.is_(None))
+        elif distribuidor_id is not None:
+            query = query.filter(models.Dispositivo.distribuidor_id == distribuidor_id)
+        elif empresa_id:
+            emp = db.query(models.Empresa).filter(models.Empresa.id == empresa_id).first()
+            if emp and emp.distribuidor_id is not None:
+                query = query.filter(models.Dispositivo.distribuidor_id == emp.distribuidor_id)
+            else:
+                query = query.filter(
+                    models.Dispositivo.distribuidor_id.is_(None),
+                    (models.Dispositivo.empresa_id == empresa_id) | (models.Dispositivo.empresa_id == None)
+                )
     dispositivos = query.all()
-    return [schemas.DispositivoOut.model_validate(d) for d in dispositivos]
+    out = []
+    for d in dispositivos:
+        item = schemas.DispositivoOut.model_validate(d)
+        if d.distribuidor:
+            item.distribuidor_nombre = d.distribuidor.nombre
+        out.append(item)
+    return out
 
 
 @router.get("/{dispositivo_id}", response_model=schemas.DispositivoOut)
@@ -83,7 +116,9 @@ def get_dispositivo(
     current_user: models.Usuario = Depends(get_current_user)
 ):
     query = db.query(models.Dispositivo).filter(models.Dispositivo.id == dispositivo_id)
-    if current_user.rol != 'superadmin':
+    if current_user.rol == 'distribuidor':
+        query = query.filter(models.Dispositivo.distribuidor_id == current_user.distribuidor_id)
+    elif current_user.rol != 'superadmin':
         query = query.filter(models.Dispositivo.empresa_id == current_user.empresa_id)
     d = query.first()
     if not d:
@@ -91,6 +126,8 @@ def get_dispositivo(
     data = schemas.DispositivoOut.model_validate(d)
     if d.vehiculo:
         data.vehiculo_placa = d.vehiculo.placa
+    if d.distribuidor:
+        data.distribuidor_nombre = d.distribuidor.nombre
     return data
 
 
@@ -127,14 +164,33 @@ def update_dispositivo(
     db: Session = Depends(get_db),
     current_user: models.Usuario = Depends(get_current_user)
 ):
-    if current_user.rol != 'superadmin':
-        raise HTTPException(status_code=403, detail="Acción permitida exclusivamente para el Administrador Principal (Copai)")
+    if current_user.rol not in ('superadmin', 'distribuidor'):
+        raise HTTPException(status_code=403, detail="Acción permitida exclusivamente para el Administrador Principal o Distribuidor autorizado")
 
     d = db.query(models.Dispositivo).filter(models.Dispositivo.id == dispositivo_id).with_for_update().first()
     if not d:
         raise HTTPException(status_code=404, detail="Dispositivo no encontrado")
 
     update_data = payload.model_dump(exclude_unset=True)
+
+    # Un Distribuidor solo puede activar/desactivar accesorios (botón pánico / corte motor) y notas en su propio stock
+    if current_user.rol == 'distribuidor':
+        if d.distribuidor_id != current_user.distribuidor_id:
+            raise HTTPException(status_code=403, detail="Este dispositivo no pertenece a tu stock de distribuidor")
+        allowed_dist_fields = {"tiene_boton_panico", "tiene_corte_motor", "notas"}
+        for key, value in update_data.items():
+            if key in allowed_dist_fields:
+                setattr(d, key, value)
+        db.commit()
+        db.refresh(d)
+        data = schemas.DispositivoOut.model_validate(d)
+        if d.vehiculo:
+            data.vehiculo_placa = d.vehiculo.placa
+        if d.distribuidor:
+            data.distribuidor_nombre = d.distribuidor.nombre
+        manager.notify_sync(d.empresa_id, {"type": "entity_updated", "entity": "dispositivos", "dispositivo_id": d.id})
+        return data
+
     old_owner = d.empresa_id
     assigned = db.query(models.Vehiculo.id, models.Vehiculo.empresa_id).filter_by(
         dispositivo_id=d.id, activo=True,
@@ -142,8 +198,9 @@ def update_dispositivo(
     if assigned and (
         update_data.get("empresa_id", assigned.empresa_id) != assigned.empresa_id
         or update_data.get("estado", "instalado") != "instalado"
+        or ("distribuidor_id" in update_data and update_data["distribuidor_id"] != d.distribuidor_id)
     ):
-        raise HTTPException(409, "Desvincula el GPS del vehículo antes de cambiar su empresa o estado.")
+        raise HTTPException(409, "Desvincula el GPS del vehículo antes de cambiar su empresa, distribuidor o estado.")
     if "imei" in update_data and update_data["imei"] != d.imei and assigned:
         raise HTTPException(409, "Desvincula el GPS antes de corregir su IMEI para conservar la asignación histórica.")
 
@@ -172,6 +229,8 @@ def update_dispositivo(
     data = schemas.DispositivoOut.model_validate(d)
     if d.vehiculo:
         data.vehiculo_placa = d.vehiculo.placa
+    if d.distribuidor:
+        data.distribuidor_nombre = d.distribuidor.nombre
     manager.notify_sync(d.empresa_id, {"type": "entity_updated", "entity": "dispositivos", "dispositivo_id": d.id})
     if old_owner != d.empresa_id and old_owner is not None:
         manager.notify_sync(old_owner, {"type": "entity_updated", "entity": "dispositivos"})

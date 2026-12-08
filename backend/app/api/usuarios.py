@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks, 
 from sqlalchemy.orm import Session
 from typing import List, Optional
 
-from app.api.deps import get_db, get_current_user, require_role
+from app.api.deps import get_db, get_current_user, require_role, get_allowed_empresa_ids, can_manage_empresa
 from app.db import models, schemas
 from app.core import security
 from app.services.email_service import send_welcome_email
@@ -52,10 +52,18 @@ PLACEHOLDER_DOMAINS = {
 
 def _enrich_usuario_out(u: models.Usuario) -> schemas.UsuarioOut:
     u_out = schemas.UsuarioOut.model_validate(u)
-    if u.empresa:
+    if u.rol == "distribuidor" and u.distribuidor:
+        u_out.empresa_nombre = u.distribuidor.nombre
+        u_out.empresa_slug = f"dist-{u.distribuidor.id}"
+        u_out.empresa_tipo = "distribuidor"
+        u_out.distribuidor_nombre = u.distribuidor.nombre
+    elif u.empresa:
         u_out.empresa_nombre = u.empresa.nombre
         u_out.empresa_slug = u.empresa.slug
         u_out.empresa_tipo = u.empresa.tipo
+        if getattr(u.empresa, "distribuidor", None):
+            u_out.distribuidor_id = u.empresa.distribuidor_id
+            u_out.distribuidor_nombre = u.empresa.distribuidor.nombre
     else:
         u_out.empresa_nombre = "Copai Central"
         u_out.empresa_slug = "copai-central"
@@ -66,6 +74,8 @@ def _enrich_usuario_out(u: models.Usuario) -> schemas.UsuarioOut:
 def _rol_legible(u: models.Usuario) -> str:
     if u.rol == "superadmin":
         return "Superadministrador Global (Dueño)"
+    if u.rol == "distribuidor":
+        return "Socio Distribuidor (SaaS)"
     if u.rol == "admin":
         if u.empresa and u.empresa.tipo == "particular":
             return "Cliente Particular"
@@ -126,7 +136,7 @@ def verificar_email(
     email: str = Query(..., description="Correo electrónico a verificar"),
     exclude_id: Optional[int] = Query(None, description="ID de usuario a excluir en modo edición"),
     db: Session = Depends(get_db),
-    current_user: models.Usuario = Depends(require_role(["superadmin", "admin"]))
+    current_user: models.Usuario = Depends(require_role(["superadmin", "distribuidor", "admin"]))
 ):
     """
     Verifica si un correo electrónico:
@@ -275,11 +285,19 @@ def list_usuarios(
     current_user: models.Usuario = Depends(get_current_user)
 ):
     query = db.query(models.Usuario)
-    if current_user.rol != 'superadmin':
-        # Client companies only see users of their own company, NEVER superadmin
+    if current_user.rol == 'distribuidor':
+        allowed_ids = get_allowed_empresa_ids(db, current_user) or []
+        if not allowed_ids:
+            return []
+        query = query.filter(
+            models.Usuario.empresa_id.in_(allowed_ids),
+            models.Usuario.rol.in_(['admin', 'operador'])
+        )
+    elif current_user.rol != 'superadmin':
+        # Client companies only see users of their own company, NEVER superadmin/distribuidor
         query = query.filter(
             models.Usuario.empresa_id == current_user.empresa_id,
-            models.Usuario.rol != 'superadmin'
+            models.Usuario.rol.in_(['admin', 'operador'])
         )
     usuarios = query.order_by(models.Usuario.id.asc()).all()
     return [_enrich_usuario_out(u) for u in usuarios]
@@ -290,7 +308,7 @@ def create_usuario(
     payload: schemas.UsuarioCreate,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
-    current_user: models.Usuario = Depends(require_role(['superadmin', 'admin']))
+    current_user: models.Usuario = Depends(require_role(['superadmin', 'distribuidor', 'admin']))
 ):
     email_clean = payload.email.strip().lower()
     # Check if user already exists
@@ -303,9 +321,16 @@ def create_usuario(
             detail=f"El correo '{email_clean}' ya está registrado como {rol_label} en '{emp_actual}'."
         )
 
-    if current_user.rol != 'superadmin':
-        if payload.rol == 'superadmin':
-            raise HTTPException(status_code=403, detail="Solo el Superadmin puede crear cuentas Superadmin")
+    if current_user.rol == 'distribuidor':
+        if payload.rol in ('superadmin', 'distribuidor'):
+            raise HTTPException(status_code=403, detail="Solo el Superadmin puede crear cuentas Superadmin o Distribuidor")
+        empresa_id = payload.empresa_id
+        if not empresa_id or not can_manage_empresa(db, current_user, empresa_id):
+            raise HTTPException(status_code=403, detail="Debes seleccionar una empresa o cliente perteneciente a tu cuenta de distribuidor")
+        rol_final = payload.rol if payload.rol in ('admin', 'operador') else 'operador'
+    elif current_user.rol != 'superadmin':
+        if payload.rol in ('superadmin', 'distribuidor'):
+            raise HTTPException(status_code=403, detail="Solo el Superadmin puede crear cuentas Superadmin o Distribuidor")
         empresa_id = current_user.empresa_id
         rol_final = payload.rol if payload.rol in ('admin', 'operador') else 'operador'
     else:
@@ -368,14 +393,17 @@ def update_usuario(
     payload: schemas.UsuarioUpdate,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
-    current_user: models.Usuario = Depends(require_role(['superadmin', 'admin']))
+    current_user: models.Usuario = Depends(require_role(['superadmin', 'distribuidor', 'admin']))
 ):
     usuario = db.query(models.Usuario).filter(models.Usuario.id == usuario_id).first()
     if not usuario:
         raise HTTPException(status_code=404, detail="Usuario no encontrado")
 
-    if current_user.rol != 'superadmin':
-        if usuario.empresa_id != current_user.empresa_id or usuario.rol == 'superadmin':
+    if current_user.rol == 'distribuidor':
+        if usuario.rol not in ('admin', 'operador') or not can_manage_empresa(db, current_user, usuario.empresa_id):
+            raise HTTPException(status_code=403, detail="No tienes permisos para editar este usuario")
+    elif current_user.rol != 'superadmin':
+        if usuario.empresa_id != current_user.empresa_id or usuario.rol in ('superadmin', 'distribuidor'):
             raise HTTPException(status_code=403, detail="No tienes permisos para editar este usuario")
 
     update_data = payload.model_dump(exclude_unset=True)
@@ -415,7 +443,13 @@ def update_usuario(
     # Garantizar coherencia entre rol y empresa_id
     target_rol = update_data.get('rol', usuario.rol)
     target_empresa_id = update_data.get('empresa_id', usuario.empresa_id)
+    if current_user.rol != 'superadmin' and target_rol in ('superadmin', 'distribuidor'):
+        raise HTTPException(status_code=403, detail="No tienes permisos para asignar ese rol")
+    if current_user.rol == 'distribuidor' and target_empresa_id and not can_manage_empresa(db, current_user, target_empresa_id):
+        raise HTTPException(status_code=403, detail="No tienes permisos sobre la empresa seleccionada")
     if target_rol == 'superadmin':
+        update_data['empresa_id'] = None
+    elif target_rol == 'distribuidor':
         update_data['empresa_id'] = None
     else:
         if not target_empresa_id:
@@ -492,7 +526,7 @@ def update_usuario(
 def toggle_estado_usuario(
     usuario_id: int,
     db: Session = Depends(get_db),
-    current_user: models.Usuario = Depends(require_role(['superadmin']))
+    current_user: models.Usuario = Depends(require_role(['superadmin', 'distribuidor']))
 ):
     if current_user.id == usuario_id:
         raise HTTPException(status_code=400, detail="No puedes desactivar tu propio usuario")
@@ -503,6 +537,9 @@ def toggle_estado_usuario(
 
     if usuario.rol == 'superadmin':
         raise HTTPException(status_code=400, detail="No se puede desactivar la cuenta del Administrador Principal")
+    if current_user.rol == 'distribuidor':
+        if usuario.rol not in ('admin', 'operador') or not can_manage_empresa(db, current_user, usuario.empresa_id):
+            raise HTTPException(status_code=403, detail="No tienes permisos sobre este usuario")
 
     usuario.activo = not usuario.activo
     if not usuario.activo:

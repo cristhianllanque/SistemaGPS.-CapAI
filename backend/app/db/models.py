@@ -5,9 +5,31 @@ from app.db.database import Base
 from datetime import datetime
 
 
+class Distribuidor(Base):
+    """Socio / Partner SaaS B2B Marca Blanca (ej. Iván SAC). 100% aislado de CopAI Directo y otros distribuidores."""
+    __tablename__ = "distribuidores"
+    id = Column(Integer, primary_key=True, index=True)
+    nombre = Column(String(255), nullable=False)
+    ruc_dni = Column(String(30), nullable=True)
+    email_contacto = Column(String(255), nullable=True)
+    telefono = Column(String(50), nullable=True)
+    logo_url = Column(String(255), nullable=True)
+    color_primario = Column(String(50), default="#4F46E5")
+    plan_servicio = Column(String(30), default="mensual")
+    fecha_vencimiento = Column(Date, nullable=True)
+    corte_automatico = Column(Boolean, default=True)
+    activo = Column(Boolean, default=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    empresas = relationship("Empresa", back_populates="distribuidor")
+    usuarios = relationship("Usuario", back_populates="distribuidor")
+    dispositivos = relationship("Dispositivo", back_populates="distribuidor")
+
+
 class Empresa(Base):
     __tablename__ = "empresas"
     id = Column(Integer, primary_key=True, index=True)
+    distribuidor_id = Column(Integer, ForeignKey("distribuidores.id"), nullable=True, index=True)
     nombre = Column(String(255), nullable=False)
     slug = Column(String(100), unique=True, nullable=False)
     tipo = Column(String(20), default="flota") # 'flota' o 'particular'
@@ -27,6 +49,7 @@ class Empresa(Base):
     activo = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
+    distribuidor = relationship("Distribuidor", back_populates="empresas")
     usuarios = relationship("Usuario", back_populates="empresa")
     dispositivos = relationship("Dispositivo", back_populates="empresa")
     vehiculos = relationship("Vehiculo", back_populates="empresa")
@@ -37,19 +60,22 @@ class Usuario(Base):
     __tablename__ = "usuarios"
     id = Column(Integer, primary_key=True, index=True)
     empresa_id = Column(Integer, ForeignKey("empresas.id"))
+    distribuidor_id = Column(Integer, ForeignKey("distribuidores.id"), nullable=True, index=True)
     nombre = Column(String(255), nullable=False)
     email = Column(String(255), unique=True, index=True, nullable=False)
     password_hash = Column(String(255), nullable=False)
-    rol = Column(Enum('superadmin', 'admin', 'operador'), nullable=False)
+    rol = Column(Enum('superadmin', 'distribuidor', 'admin', 'operador'), nullable=False)
     activo = Column(Boolean, default=True)
 
     empresa = relationship("Empresa", back_populates="usuarios")
+    distribuidor = relationship("Distribuidor", back_populates="usuarios")
 
 
 class Dispositivo(Base):
     __tablename__ = "dispositivos"
     id = Column(Integer, primary_key=True, index=True)
     empresa_id = Column(Integer, ForeignKey("empresas.id"))
+    distribuidor_id = Column(Integer, ForeignKey("distribuidores.id"), nullable=True, index=True)
     imei = Column(String(20), unique=True, index=True, nullable=False)
     numero_serie = Column(String(50), unique=True, index=True, nullable=False)
     modelo = Column(String(50), nullable=False, default='FMC130')
@@ -72,6 +98,7 @@ class Dispositivo(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
     empresa = relationship("Empresa", back_populates="dispositivos")
+    distribuidor = relationship("Distribuidor", back_populates="dispositivos")
     vehiculo = relationship("Vehiculo", back_populates="dispositivo", uselist=False)
 
 

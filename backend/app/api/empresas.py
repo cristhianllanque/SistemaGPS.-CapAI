@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, Request, Backgrou
 from sqlalchemy.orm import Session
 from typing import List, Optional
 
-from app.api.deps import get_db, get_current_user, require_role, is_company_subscription_active
+from app.api.deps import get_db, get_current_user, require_role, is_company_subscription_active, can_manage_empresa
 from app.db import models, schemas
 from app.core import security
 from app.services.email_service import send_welcome_email
@@ -147,7 +147,9 @@ def ensure_subdomain_ssl(slug: str, db: Session) -> bool:
 def list_empresas(
     tipo: Optional[str] = None,
     db: Session = Depends(get_db),
-    current_user: models.Usuario = Depends(get_current_user)
+    current_user: models.Usuario = Depends(get_current_user),
+    scope: Optional[str] = None,
+    distribuidor_id: Optional[int] = None,
 ):
     query = db.query(models.Empresa)
     if tipo:
@@ -155,10 +157,19 @@ def list_empresas(
     else:
         query = query.filter(models.Empresa.tipo != 'particular')
 
-    if current_user.rol != 'superadmin':
+    if current_user.rol == 'distribuidor':
+        query = query.filter(models.Empresa.distribuidor_id == current_user.distribuidor_id)
+    elif current_user.rol != 'superadmin':
         query = query.filter(models.Empresa.id == current_user.empresa_id)
+    else:
+        if scope == 'copai':
+            query = query.filter(models.Empresa.distribuidor_id.is_(None))
+        elif scope == 'distribuidores':
+            query = query.filter(models.Empresa.distribuidor_id.isnot(None))
+        if distribuidor_id is not None:
+            query = query.filter(models.Empresa.distribuidor_id == distribuidor_id)
         
-    empresas = query.all()
+    empresas = query.order_by(models.Empresa.id.desc()).all()
     result = []
     for emp in empresas:
         total_veh = db.query(models.Vehiculo).filter(models.Vehiculo.empresa_id == emp.id, models.Vehiculo.activo == True).count()
@@ -167,6 +178,7 @@ def list_empresas(
         
         sub_info = calcular_info_suscripcion(emp)
         emp_dict = schemas.EmpresaOut.model_validate(emp)
+        emp_dict.distribuidor_nombre = emp.distribuidor.nombre if getattr(emp, "distribuidor", None) else None
         emp_dict.total_vehiculos = total_veh
         emp_dict.total_dispositivos = total_disp
         emp_dict.total_usuarios = total_usr
@@ -219,7 +231,7 @@ def get_empresa(
     db: Session = Depends(get_db),
     current_user: models.Usuario = Depends(get_current_user)
 ):
-    if current_user.rol != 'superadmin' and current_user.empresa_id != empresa_id:
+    if not can_manage_empresa(db, current_user, empresa_id):
         raise HTTPException(status_code=403, detail="No tienes acceso a esta empresa")
         
     emp = db.query(models.Empresa).filter(models.Empresa.id == empresa_id).first()
@@ -250,7 +262,7 @@ from fastapi import UploadFile, File
 async def upload_logo(
     request: Request,
     file: UploadFile = File(...),
-    current_user: models.Usuario = Depends(require_role(['superadmin', 'admin']))
+    current_user: models.Usuario = Depends(require_role(['superadmin', 'distribuidor', 'admin']))
 ):
     """Permite subir el logotipo PNG de una empresa directamente desde el equipo"""
     filename = file.filename.lower()
@@ -275,7 +287,7 @@ async def upload_logo(
 async def upload_banner(
     request: Request,
     file: UploadFile = File(...),
-    current_user: models.Usuario = Depends(require_role(['superadmin', 'admin']))
+    current_user: models.Usuario = Depends(require_role(['superadmin', 'distribuidor', 'admin']))
 ):
     """Permite subir la foto panorámica o video corto en bucle (PNG, JPG, WEBP, MP4, WEBM)"""
     filename = file.filename.lower()
@@ -308,7 +320,7 @@ def create_empresa(
     payload: schemas.EmpresaCreate,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
-    current_user: models.Usuario = Depends(require_role(['superadmin']))
+    current_user: models.Usuario = Depends(require_role(['superadmin', 'distribuidor']))
 ):
     # Validar primero que el correo del gerente no sea un Superadmin ni esté vinculado a otra empresa
     gerente_email_clean = None
@@ -340,6 +352,7 @@ def create_empresa(
     fecha_venc_inicial = calcular_fecha_vencimiento_inicial(plan_inicial, payload.fecha_vencimiento)
 
     nueva_empresa = models.Empresa(
+        distribuidor_id=current_user.distribuidor_id if current_user.rol == 'distribuidor' else None,
         nombre=payload.nombre,
         slug=slug,
         documento=payload.documento,
@@ -425,9 +438,9 @@ def update_empresa(
     empresa_id: int,
     payload: schemas.EmpresaUpdate,
     db: Session = Depends(get_db),
-    current_user: models.Usuario = Depends(require_role(['superadmin', 'admin']))
+    current_user: models.Usuario = Depends(require_role(['superadmin', 'distribuidor', 'admin']))
 ):
-    if current_user.rol != 'superadmin' and current_user.empresa_id != empresa_id:
+    if not can_manage_empresa(db, current_user, empresa_id):
         raise HTTPException(status_code=403, detail="No tienes permisos para modificar esta empresa")
 
     emp = db.query(models.Empresa).filter(models.Empresa.id == empresa_id).first()
@@ -461,7 +474,7 @@ def update_empresa(
         emp.documento = payload.documento
     if payload.telefono is not None:
         emp.telefono = payload.telefono
-    if current_user.rol == 'superadmin':
+    if current_user.rol in ('superadmin', 'distribuidor'):
         if payload.plan_servicio is not None:
             emp.plan_servicio = payload.plan_servicio.lower().strip()
             if emp.plan_servicio == "ilimitado":
@@ -522,13 +535,15 @@ def gestionar_suscripcion_empresa(
     empresa_id: int,
     payload: schemas.SuscripcionAccionRequest,
     db: Session = Depends(get_db),
-    current_user: models.Usuario = Depends(require_role(['superadmin']))
+    current_user: models.Usuario = Depends(require_role(['superadmin', 'distribuidor']))
 ):
     """
-    Exclusivo para Superadmin: permite renovar el tiempo de servicio (+1M, +3M, +6M, +1A, Ilimitado),
+    Permite al Superadmin o Distribuidor dueño renovar el tiempo de servicio (+1M, +3M, +6M, +1A, Ilimitado),
     fijar fecha exacta de vencimiento o suspender/reactivar el servicio de una Empresa o Cliente Particular
     en un solo clic sin borrar datos ni desvincular equipos GPS.
     """
+    if not can_manage_empresa(db, current_user, empresa_id):
+        raise HTTPException(status_code=403, detail="No tienes permisos para gestionar la suscripción de esta cuenta")
     emp = db.query(models.Empresa).filter(models.Empresa.id == empresa_id).first()
     if not emp:
         raise HTTPException(status_code=404, detail="Cuenta o empresa no encontrada")
@@ -601,10 +616,10 @@ def set_limite_velocidad(
     empresa_id: int,
     payload: schemas.LimiteVelocidadUpdate,
     db: Session = Depends(get_db),
-    current_user: models.Usuario = Depends(require_role(['superadmin', 'admin']))
+    current_user: models.Usuario = Depends(require_role(['superadmin', 'distribuidor', 'admin']))
 ):
-    """Permite tanto al Superadmin como al Admin de la empresa configurar el límite de velocidad en km/h"""
-    if current_user.rol != 'superadmin' and current_user.empresa_id != empresa_id:
+    """Permite al Superadmin, Distribuidor dueño o Admin de la empresa configurar el límite de velocidad en km/h"""
+    if not can_manage_empresa(db, current_user, empresa_id):
         raise HTTPException(status_code=403, detail="No tienes permisos para modificar el límite de esta empresa")
 
     emp = db.query(models.Empresa).filter(models.Empresa.id == empresa_id).first()

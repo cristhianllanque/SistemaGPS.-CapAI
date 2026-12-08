@@ -14,6 +14,7 @@ import Reportes from './pages/Reportes';
 import UsersPage from './pages/UsersPage';
 import CompaniesPage from './pages/CompaniesPage';
 import ParticularesPage from './pages/ParticularesPage';
+import DistribuidoresPage from './pages/DistribuidoresPage';
 import ResetPassword from './pages/ResetPassword';
 import PrivacyPolicy from './pages/PrivacyPolicy';
 import ProfilePage from './pages/ProfilePage';
@@ -202,6 +203,7 @@ function App() {
         }>
           <Route index element={<DashboardHome />} />
           <Route path="dashboard" element={<DashboardHome />} />
+          <Route path="distribuidores" element={<DistribuidoresPage />} />
           <Route path="empresas" element={<CompaniesPage />} />
           <Route path="particulares" element={<ParticularesPage />} />
           <Route path="dispositivos" element={<DevicesPage />} />

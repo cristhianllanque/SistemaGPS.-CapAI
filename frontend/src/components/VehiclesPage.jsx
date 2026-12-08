@@ -105,7 +105,8 @@ export default function VehiclesPage() {
   const token = localStorage.getItem('token');
   const usuario = JSON.parse(localStorage.getItem('usuario') || '{}');
   const [empresaLocal, setEmpresaLocal] = useState(() => JSON.parse(localStorage.getItem('empresa') || '{}'));
-  const isSuperAdmin = usuario.rol === 'superadmin';
+  const isSuperAdmin = usuario.rol === 'superadmin' || usuario.rol === 'distribuidor';
+  const isDistribuidor = usuario.rol === 'distribuidor';
   const isParticular = empresaLocal?.tipo === 'particular';
   const canEdit = isSuperAdmin || (usuario.rol === 'admin' && !isParticular);
   const archived = isSuperAdmin && viewMode === 'padron' && showArchived;
@@ -139,7 +140,7 @@ export default function VehiclesPage() {
   };
 
   // Conexión WebSocket compartida para actualizar velocidad, motor, batería y posición en tiempo real
-  const wsEmpresaId = empresaLocal?.id || 1;
+  const wsEmpresaId = isDistribuidor ? 0 : (empresaLocal?.id || 1);
   const WS_URL = token ? `${WS_BASE_URL}/ws/flota/${wsEmpresaId}?token=${token}` : null;
   useWebSocket(WS_URL, {
     share: true,
@@ -149,7 +150,10 @@ export default function VehiclesPage() {
     onMessage: (event) => {
       const message = readFlotaMessage(event);
       if (message?.type !== 'telemetria') return;
-      if (!isSuperAdmin && (!empresaLocal?.id || Number(message.empresa_id) !== Number(empresaLocal.id))) return;
+      const isAuthorized = usuario.rol === 'superadmin'
+        || (isDistribuidor && usuario?.distribuidor_id && Number(message.distribuidor_id) === Number(usuario.distribuidor_id))
+        || (empresaLocal?.id && Number(message.empresa_id) === Number(empresaLocal.id));
+      if (!isAuthorized) return;
       receiveTelemetry(message);
     },
   });

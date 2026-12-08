@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session, joinedload
 from typing import List, Optional
 from datetime import datetime, timezone
 
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_db, get_current_user, get_allowed_empresa_ids, can_manage_empresa
 from app.db import models, schemas
 from app.websockets.manager import manager
 
@@ -22,9 +22,18 @@ def get_alertas_pendientes(
         joinedload(models.AlertaPanico.usuario_atendio)
     )
 
-    if current_user.rol != 'superadmin':
+    allowed_ids = get_allowed_empresa_ids(db, current_user)
+    if allowed_ids is not None:
+        if not allowed_ids:
+            return []
+        if empresa_id:
+            if empresa_id not in allowed_ids:
+                return []
+            target_eids = [empresa_id]
+        else:
+            target_eids = allowed_ids
         vehiculos_empresa = [v.id for v in db.query(models.Vehiculo.id).filter(
-            models.Vehiculo.empresa_id == current_user.empresa_id
+            models.Vehiculo.empresa_id.in_(target_eids)
         ).all()]
         if not vehiculos_empresa:
             return []
@@ -83,9 +92,18 @@ def get_alertas_historial(
         joinedload(models.AlertaPanico.usuario_atendio)
     )
 
-    if current_user.rol != 'superadmin':
+    allowed_ids = get_allowed_empresa_ids(db, current_user)
+    if allowed_ids is not None:
+        if not allowed_ids:
+            return []
+        if empresa_id:
+            if empresa_id not in allowed_ids:
+                return []
+            target_eids = [empresa_id]
+        else:
+            target_eids = allowed_ids
         vehiculos_empresa = [v.id for v in db.query(models.Vehiculo.id).filter(
-            models.Vehiculo.empresa_id == current_user.empresa_id
+            models.Vehiculo.empresa_id.in_(target_eids)
         ).all()]
         if not vehiculos_empresa:
             return []
@@ -137,7 +155,7 @@ def atender_alerta(
         raise HTTPException(status_code=404, detail="Alerta no encontrada")
 
     vehiculo = db.query(models.Vehiculo).filter(models.Vehiculo.id == alerta.vehiculo_id).first()
-    if not vehiculo or (current_user.rol != 'superadmin' and vehiculo.empresa_id != current_user.empresa_id):
+    if not vehiculo or not can_manage_empresa(db, current_user, vehiculo.empresa_id):
         raise HTTPException(status_code=403, detail="No tienes permisos sobre esta alerta")
     if alerta.usuario_objetivo_id is not None and alerta.usuario_objetivo_id != current_user.id:
         raise HTTPException(status_code=403, detail="Esta alerta privada pertenece a otro usuario")

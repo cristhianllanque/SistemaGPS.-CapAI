@@ -27,7 +27,7 @@ def parse_filter_to_naive_utc(raw_str: str, is_end: bool = False) -> datetime:
             dt = dt.replace(second=59, microsecond=999999)
     return dt.astimezone(timezone.utc).replace(tzinfo=None)
 
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_db, get_current_user, get_allowed_empresa_ids, can_manage_empresa
 from app.db import models, schemas
 from app.websockets.manager import manager
 from app.services.gps_assignments import notify_vehicle_change, set_vehicle_device
@@ -147,8 +147,8 @@ def list_vehiculos(
 ):
     query = db.query(models.Vehiculo)
     if archivados:
-        if current_user.rol != "superadmin":
-            raise HTTPException(403, "Solo el administrador principal puede ver las bajas individuales.")
+        if current_user.rol not in ("superadmin", "distribuidor"):
+            raise HTTPException(403, "Solo el administrador principal o distribuidor puede ver las bajas individuales.")
         vehicle = models.Vehiculo
         legacy_suffix = "-B" + cast(vehicle.id, String)
         query = query.filter(
@@ -158,11 +158,19 @@ def list_vehiculos(
         )
     else:
         query = query.filter(models.Vehiculo.activo.is_(True))
-    if current_user.rol == "superadmin":
+    allowed_ids = get_allowed_empresa_ids(db, current_user)
+    if allowed_ids is None:
         if empresa_id:
             query = query.filter(models.Vehiculo.empresa_id == empresa_id)
     else:
-        query = query.filter(models.Vehiculo.empresa_id == current_user.empresa_id)
+        if not allowed_ids:
+            return []
+        if empresa_id:
+            if empresa_id not in allowed_ids:
+                return []
+            query = query.filter(models.Vehiculo.empresa_id == empresa_id)
+        else:
+            query = query.filter(models.Vehiculo.empresa_id.in_(allowed_ids))
     if estado:
         query = query.filter(models.Vehiculo.estado == estado)
     if search:
@@ -177,8 +185,11 @@ def get_vehiculo(
     current_user: models.Usuario = Depends(get_current_user)
 ):
     query = db.query(models.Vehiculo).filter(models.Vehiculo.id == vehiculo_id)
-    if current_user.rol != "superadmin":
-        query = query.filter(models.Vehiculo.empresa_id == current_user.empresa_id)
+    allowed_ids = get_allowed_empresa_ids(db, current_user)
+    if allowed_ids is not None:
+        if not allowed_ids:
+            raise HTTPException(404, "Vehículo no encontrado")
+        query = query.filter(models.Vehiculo.empresa_id.in_(allowed_ids))
     rows = _vehiculos_con_telemetria(query, db, current_user.id)
     if not rows:
         raise HTTPException(404, "Vehículo no encontrado")
@@ -191,20 +202,22 @@ def create_vehiculo(
     db: Session = Depends(get_db),
     current_user: models.Usuario = Depends(get_current_user)
 ):
-    if current_user.rol != 'superadmin':
-        raise HTTPException(status_code=403, detail="Acción permitida exclusivamente para el Administrador Principal (Copai)")
+    if current_user.rol not in ('superadmin', 'distribuidor'):
+        raise HTTPException(status_code=403, detail="Acción permitida exclusivamente para el Administrador Principal o Distribuidor")
 
     exists = db.query(models.Vehiculo).filter(models.Vehiculo.placa == payload.placa).first()
     if exists:
         raise HTTPException(status_code=400, detail="Ya existe un vehículo con esa placa")
 
-    target_empresa_id = current_user.empresa_id
-    if current_user.rol == 'superadmin' and payload.empresa_id:
+    if current_user.rol == 'distribuidor':
+        if not payload.empresa_id or not can_manage_empresa(db, current_user, payload.empresa_id):
+            raise HTTPException(status_code=403, detail="Debes seleccionar una empresa o cliente particular perteneciente a tu cuenta de distribuidor")
         target_empresa_id = payload.empresa_id
-
-    if not target_empresa_id:
-        empresa_default = db.query(models.Empresa).first()
-        target_empresa_id = empresa_default.id if empresa_default else 1
+    else:
+        target_empresa_id = payload.empresa_id or current_user.empresa_id
+        if not target_empresa_id:
+            empresa_default = db.query(models.Empresa).first()
+            target_empresa_id = empresa_default.id if empresa_default else 1
 
     vehiculo_data = payload.model_dump()
     vehiculo_data["empresa_id"] = target_empresa_id
@@ -236,22 +249,27 @@ def update_vehiculo(
     db: Session = Depends(get_db),
     current_user: models.Usuario = Depends(get_current_user)
 ):
-    if current_user.rol not in ['superadmin', 'admin']:
-        raise HTTPException(status_code=403, detail="Acción permitida exclusivamente para Administradores de Empresa y Superadmin")
+    if current_user.rol not in ['superadmin', 'distribuidor', 'admin']:
+        raise HTTPException(status_code=403, detail="Acción permitida exclusivamente para Administradores, Distribuidores y Superadmin")
 
     query = db.query(models.Vehiculo).filter(models.Vehiculo.id == vehiculo_id)
-    if current_user.rol != 'superadmin':
-        query = query.filter(models.Vehiculo.empresa_id == current_user.empresa_id)
+    allowed_ids = get_allowed_empresa_ids(db, current_user)
+    if allowed_ids is not None:
+        if not allowed_ids:
+            raise HTTPException(status_code=404, detail="Vehículo no encontrado")
+        query = query.filter(models.Vehiculo.empresa_id.in_(allowed_ids))
 
     v = query.filter(models.Vehiculo.activo.is_(True)).with_for_update().first()
     if not v:
         raise HTTPException(status_code=404, detail="Vehículo no encontrado")
 
     update_data = payload.model_dump(exclude_unset=True)
-    if current_user.rol != 'superadmin':
+    if current_user.rol not in ('superadmin', 'distribuidor'):
         update_data.pop("empresa_id", None)
     old_owner = v.empresa_id
     if "empresa_id" in update_data and update_data["empresa_id"] != old_owner:
+        if not can_manage_empresa(db, current_user, update_data["empresa_id"]):
+            raise HTTPException(403, "No tienes permisos sobre la empresa destino seleccionada.")
         if v.dispositivo_id or db.query(models.LecturaGPS.id).filter_by(vehiculo_id=v.id).first() \
                 or db.query(models.AlertaPanico.id).filter_by(vehiculo_id=v.id).first():
             raise HTTPException(409, "Para cambiar de empresa, crea una ficha en el destino y traslada el GPS. El historial pertenece a la empresa original.")
@@ -297,12 +315,15 @@ def vincular_vehiculo(
     db: Session = Depends(get_db),
     current_user: models.Usuario = Depends(get_current_user)
 ):
-    if current_user.rol != 'superadmin':
-        raise HTTPException(status_code=403, detail="Acción permitida exclusivamente para el Administrador Principal (Copai)")
+    if current_user.rol not in ('superadmin', 'distribuidor'):
+        raise HTTPException(status_code=403, detail="Acción permitida exclusivamente para el Administrador Principal o Distribuidor")
 
     query = db.query(models.Vehiculo).filter(models.Vehiculo.id == vehiculo_id)
-    if current_user.rol != 'superadmin':
-        query = query.filter(models.Vehiculo.empresa_id == current_user.empresa_id)
+    allowed_ids = get_allowed_empresa_ids(db, current_user)
+    if allowed_ids is not None:
+        if not allowed_ids:
+            raise HTTPException(status_code=404, detail="Vehículo no encontrado")
+        query = query.filter(models.Vehiculo.empresa_id.in_(allowed_ids))
 
     v = query.filter(models.Vehiculo.activo.is_(True)).with_for_update().first()
     if not v:
@@ -310,7 +331,8 @@ def vincular_vehiculo(
 
     inventory_owners = None
     if payload.dispositivo_id is not None:
-        inventory_owners = set_vehicle_device(db, v, payload.dispositivo_id)
+        enforce_dist = current_user.distribuidor_id if current_user.rol == 'distribuidor' else None
+        inventory_owners = set_vehicle_device(db, v, payload.dispositivo_id, enforce_distribuidor_id=enforce_dist)
 
     if payload.conductor_id is not None:
         cond_query = db.query(models.Conductor).filter(
@@ -318,8 +340,6 @@ def vincular_vehiculo(
             models.Conductor.empresa_id == v.empresa_id,
             models.Conductor.activo.is_(True),
         )
-        if current_user.rol != 'superadmin':
-            cond_query = cond_query.filter(models.Conductor.empresa_id == current_user.empresa_id)
         cond = cond_query.first()
         if not cond:
             raise HTTPException(status_code=404, detail="Conductor no encontrado")
@@ -358,12 +378,15 @@ def desvincular_dispositivo(
     db: Session = Depends(get_db),
     current_user: models.Usuario = Depends(get_current_user)
 ):
-    if current_user.rol != 'superadmin':
-        raise HTTPException(status_code=403, detail="Acción permitida exclusivamente para el Administrador Principal (Copai)")
+    if current_user.rol not in ('superadmin', 'distribuidor'):
+        raise HTTPException(status_code=403, detail="Acción permitida exclusivamente para el Administrador Principal o Distribuidor")
 
     query = db.query(models.Vehiculo).filter(models.Vehiculo.id == vehiculo_id)
-    if current_user.rol != 'superadmin':
-        query = query.filter(models.Vehiculo.empresa_id == current_user.empresa_id)
+    allowed_ids = get_allowed_empresa_ids(db, current_user)
+    if allowed_ids is not None:
+        if not allowed_ids:
+            raise HTTPException(status_code=404, detail="Vehículo no encontrado")
+        query = query.filter(models.Vehiculo.empresa_id.in_(allowed_ids))
     v = query.filter(models.Vehiculo.activo.is_(True)).with_for_update().first()
     if not v:
         raise HTTPException(status_code=404, detail="Vehículo no encontrado")
@@ -393,12 +416,15 @@ def desvincular_conductor(
     db: Session = Depends(get_db),
     current_user: models.Usuario = Depends(get_current_user)
 ):
-    if current_user.rol != 'superadmin':
-        raise HTTPException(status_code=403, detail="Acción permitida exclusivamente para el Administrador Principal (Copai)")
+    if current_user.rol not in ('superadmin', 'distribuidor'):
+        raise HTTPException(status_code=403, detail="Acción permitida exclusivamente para el Administrador Principal o Distribuidor")
 
     query = db.query(models.Vehiculo).filter(models.Vehiculo.id == vehiculo_id)
-    if current_user.rol != 'superadmin':
-        query = query.filter(models.Vehiculo.empresa_id == current_user.empresa_id)
+    allowed_ids = get_allowed_empresa_ids(db, current_user)
+    if allowed_ids is not None:
+        if not allowed_ids:
+            raise HTTPException(status_code=404, detail="Vehículo no encontrado")
+        query = query.filter(models.Vehiculo.empresa_id.in_(allowed_ids))
     v = query.first()
     if not v:
         raise HTTPException(status_code=404, detail="Vehículo no encontrado")
@@ -427,10 +453,10 @@ def delete_vehiculo(
     db: Session = Depends(get_db),
     current_user: models.Usuario = Depends(get_current_user)
 ):
-    if current_user.rol != "superadmin":
-        raise HTTPException(403, "Solo el administrador principal puede dar de baja vehículos.")
+    if current_user.rol not in ("superadmin", "distribuidor"):
+        raise HTTPException(403, "Solo el administrador principal o distribuidor puede dar de baja vehículos.")
     v = db.query(models.Vehiculo).filter_by(id=vehiculo_id).with_for_update().first()
-    if not v or (not v.activo and not _individual_archive(v)):
+    if not v or not can_manage_empresa(db, current_user, v.empresa_id) or (not v.activo and not _individual_archive(v)):
         raise HTTPException(404, "Vehículo no encontrado")
     if v.dispositivo_id is not None:
         raise HTTPException(409, "Desvincule el GPS antes de dar de baja el vehículo.")
@@ -455,10 +481,10 @@ def restore_vehiculo(
     db: Session = Depends(get_db),
     current_user: models.Usuario = Depends(get_current_user)
 ):
-    if current_user.rol != "superadmin":
-        raise HTTPException(403, "Solo el administrador principal puede reactivar vehículos.")
+    if current_user.rol not in ("superadmin", "distribuidor"):
+        raise HTTPException(403, "Solo el administrador principal o distribuidor puede reactivar vehículos.")
     v = db.query(models.Vehiculo).filter_by(id=vehiculo_id).with_for_update().first()
-    if not v or (not v.activo and not _individual_archive(v)):
+    if not v or not can_manage_empresa(db, current_user, v.empresa_id) or (not v.activo and not _individual_archive(v)):
         raise HTTPException(404, "Baja individual no encontrada")
     if not v.empresa or not v.empresa.activo:
         raise HTTPException(409, "Reactive primero la cuenta propietaria del vehículo.")
@@ -497,7 +523,7 @@ def toggle_modo_resguardo(
     vehiculo = db.query(models.Vehiculo).filter(models.Vehiculo.id == vehiculo_id, models.Vehiculo.activo == True).first()
     if not vehiculo:
         raise HTTPException(status_code=404, detail="Vehículo no encontrado")
-    if current_user.rol != "superadmin" and vehiculo.empresa_id != current_user.empresa_id:
+    if not can_manage_empresa(db, current_user, vehiculo.empresa_id):
         raise HTTPException(status_code=403, detail="No tienes permisos sobre este vehículo")
 
     now_utc = datetime.utcnow()
@@ -600,7 +626,7 @@ def confirmar_encendido_no_autorizado(
     ).filter(models.Vehiculo.id == vehiculo_id, models.Vehiculo.activo == True).first()
     if not vehiculo:
         raise HTTPException(status_code=404, detail="Vehículo no encontrado")
-    if current_user.rol != "superadmin" and vehiculo.empresa_id != current_user.empresa_id:
+    if not can_manage_empresa(db, current_user, vehiculo.empresa_id):
         raise HTTPException(status_code=403, detail="No tienes permisos sobre este vehículo")
 
     from app.services.tcp_listener import LATEST_LIVE_TELEMETRY
@@ -695,7 +721,7 @@ def controlar_motor_remoto(
     )
     if not vehiculo:
         raise HTTPException(status_code=404, detail="Vehículo no encontrado")
-    if current_user.rol != "superadmin" and vehiculo.empresa_id != current_user.empresa_id:
+    if not can_manage_empresa(db, current_user, vehiculo.empresa_id):
         raise HTTPException(status_code=403, detail="No tienes permisos sobre este vehículo")
     if not vehiculo.dispositivo or not vehiculo.dispositivo.activo:
         raise HTTPException(status_code=400, detail="Este vehículo no tiene un dispositivo GPS activo vinculado.")
@@ -813,7 +839,7 @@ def listar_comandos_vehiculo(
     vehiculo = db.query(models.Vehiculo).filter(models.Vehiculo.id == vehiculo_id).first()
     if not vehiculo:
         raise HTTPException(status_code=404, detail="Vehículo no encontrado")
-    if current_user.rol != "superadmin" and vehiculo.empresa_id != current_user.empresa_id:
+    if not can_manage_empresa(db, current_user, vehiculo.empresa_id):
         raise HTTPException(status_code=403, detail="No tienes permisos sobre este vehículo")
     rows = (
         db.query(models.ComandoGPS)
@@ -841,8 +867,11 @@ def get_historial(
     current_user: models.Usuario = Depends(get_current_user)
 ):
     query = db.query(models.Vehiculo).filter(models.Vehiculo.id == vehiculo_id)
-    if current_user.rol != 'superadmin':
-        query = query.filter(models.Vehiculo.empresa_id == current_user.empresa_id)
+    allowed_ids = get_allowed_empresa_ids(db, current_user)
+    if allowed_ids is not None:
+        if not allowed_ids:
+            raise HTTPException(status_code=404, detail="Vehículo no encontrado")
+        query = query.filter(models.Vehiculo.empresa_id.in_(allowed_ids))
     vehiculo = query.first()
 
     if not vehiculo:

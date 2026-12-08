@@ -17,7 +17,7 @@ export default function Reportes() {
   
   const token = localStorage.getItem('token');
   const usuario = JSON.parse(localStorage.getItem('usuario') || '{}') || {};
-  const isSuperAdmin = usuario?.rol === 'superadmin';
+  const isSuperAdmin = usuario?.rol === 'superadmin' || usuario?.rol === 'distribuidor';
 
   useEffect(() => {
     if (isSuperAdmin) {

@@ -4,7 +4,7 @@ import axios from 'axios';
 import {
   LayoutDashboard, Radio, Truck, Users, Link2, Map, AlertTriangle, Route,
   LogOut, ChevronLeft, ChevronRight, Activity, Menu, Shield, Building2, Car, Smartphone, User, Bell, BellRing,
-  Volume2, VolumeX, Gauge, X
+  Volume2, VolumeX, Gauge, X, Store
 } from 'lucide-react';
 import { useWebSocket } from 'react-use-websocket/dist/lib/use-websocket';
 import AlertaPanicoModal from './AlertaPanicoModal';
@@ -24,18 +24,19 @@ import {
 } from '../utils/pushNotifications';
 
 const NAV_ITEMS = [
-  { to: '/dashboard', icon: LayoutDashboard, label: 'Dashboard', roles: ['superadmin', 'admin'] },
-  { to: '/empresas', icon: Building2, label: 'Empresas Clientes', roles: ['superadmin'] },
-  { to: '/particulares', icon: Car, label: 'Clientes Particulares', roles: ['superadmin'] },
-  { to: '/dispositivos', icon: Radio, label: 'Dispositivos GPS', roles: ['superadmin'] },
-  { to: '/vehiculos', icon: Truck, label: 'Vehículos', roles: ['superadmin', 'admin'] },
-  { to: '/conductores', icon: Users, label: 'Conductores', roles: ['superadmin', 'admin'] },
-  { to: '/vinculacion', icon: Link2, label: 'Vinculación', roles: ['superadmin', 'admin'] },
-  { to: '/monitoreo', icon: Map, label: 'Monitoreo GPS', roles: ['superadmin', 'admin', 'operador'] },
-  { to: '/historial-rutas', icon: Route, label: 'Historial de Rutas', roles: ['superadmin', 'admin', 'operador'] },
-  { to: '/alertas', icon: AlertTriangle, label: 'Alertas', roles: ['superadmin', 'admin', 'operador'] },
-  { to: '/reportes', icon: Activity, label: 'Reportes', roles: ['superadmin', 'admin'] },
-  { to: '/usuarios', icon: Shield, label: 'Usuarios y Accesos', roles: ['superadmin', 'admin'] },
+  { to: '/dashboard', icon: LayoutDashboard, label: 'Dashboard', roles: ['superadmin', 'distribuidor', 'admin'] },
+  { to: '/distribuidores', icon: Store, label: 'Distribuidores', roles: ['superadmin'] },
+  { to: '/empresas', icon: Building2, label: 'Empresas Clientes', roles: ['superadmin', 'distribuidor'] },
+  { to: '/particulares', icon: Car, label: 'Clientes Particulares', roles: ['superadmin', 'distribuidor'] },
+  { to: '/dispositivos', icon: Radio, label: 'Dispositivos GPS', distributorLabel: 'Mi Stock GPS', roles: ['superadmin', 'distribuidor'] },
+  { to: '/vehiculos', icon: Truck, label: 'Vehículos', roles: ['superadmin', 'distribuidor', 'admin'] },
+  { to: '/conductores', icon: Users, label: 'Conductores', roles: ['superadmin', 'distribuidor', 'admin'] },
+  { to: '/vinculacion', icon: Link2, label: 'Vinculación', roles: ['superadmin', 'distribuidor', 'admin'] },
+  { to: '/monitoreo', icon: Map, label: 'Monitoreo GPS', roles: ['superadmin', 'distribuidor', 'admin', 'operador'] },
+  { to: '/historial-rutas', icon: Route, label: 'Historial de Rutas', roles: ['superadmin', 'distribuidor', 'admin', 'operador'] },
+  { to: '/alertas', icon: AlertTriangle, label: 'Alertas', roles: ['superadmin', 'distribuidor', 'admin', 'operador'] },
+  { to: '/reportes', icon: Activity, label: 'Reportes', roles: ['superadmin', 'distribuidor', 'admin'] },
+  { to: '/usuarios', icon: Shield, label: 'Usuarios y Accesos', roles: ['superadmin', 'distribuidor', 'admin'] },
 ];
 
 export default function Layout() {
@@ -612,7 +613,7 @@ export default function Layout() {
   } = usePWA(empresa);
 
   // Authenticated WebSocket connection with JWT token query parameter
-  const activeEmpresaId = empresa?.id || 1;
+  const activeEmpresaId = usuario?.rol === 'distribuidor' ? 0 : (empresa?.id || 1);
   const WS_URL = token 
     ? `${WS_BASE_URL}/ws/flota/${activeEmpresaId}?token=${token}` 
     : null;
@@ -626,7 +627,11 @@ export default function Layout() {
       if (!message) return;
       const isAuthorizedMsg = message.target_user_id != null
         ? Number(message.target_user_id) === Number(usuario?.id)
-        : (usuario?.rol === 'superadmin' || (empresa?.id && Number(message.empresa_id) === Number(empresa.id)));
+        : (
+            usuario?.rol === 'superadmin' ||
+            (usuario?.rol === 'distribuidor' && usuario?.distribuidor_id && Number(message.distribuidor_id) === Number(usuario.distribuidor_id)) ||
+            (empresa?.id && Number(message.empresa_id) === Number(empresa.id))
+          );
       if (!isAuthorizedMsg) return;
 
       // Procesar alert_resolved directamente en onMessage para que nunca se pierda si llega otra trama en el mismo instante
@@ -669,9 +674,13 @@ export default function Layout() {
   useEffect(() => {
     if (!lastJsonMessage) return;
 
-    // Aislamiento estricto por usuario (para eventos privados de Modo Resguardo) y por empresa (para eventos de flota)
+    // Aislamiento estricto por usuario (para eventos privados de Modo Resguardo), por distribuidor y por empresa (para eventos de flota)
     if (lastJsonMessage.target_user_id != null) {
       if (Number(lastJsonMessage.target_user_id) !== Number(usuario?.id)) {
+        return;
+      }
+    } else if (usuario?.rol === 'distribuidor') {
+      if (!lastJsonMessage.distribuidor_id || !usuario?.distribuidor_id || Number(lastJsonMessage.distribuidor_id) !== Number(usuario.distribuidor_id)) {
         return;
       }
     } else if (usuario?.rol !== 'superadmin') {
@@ -959,6 +968,8 @@ export default function Layout() {
     ? 'Cliente Particular'
     : (usuario?.rol === 'superadmin'
         ? 'Superadmin'
+        : usuario?.rol === 'distribuidor'
+        ? 'Socio Distribuidor'
         : (usuario?.rol === 'admin' ? 'Gerencia / Admin' : 'Operador de Despacho'));
 
   return (
@@ -1126,12 +1137,12 @@ export default function Layout() {
           {!collapsed && (
             <div className="overflow-hidden">
               <h1 className="text-sm font-bold leading-tight truncate text-white tracking-wide">
-                {empresa?.nombre && empresa.id !== 0 ? empresa.nombre : 'COPAI'}
+                {empresa?.nombre && (empresa.id !== 0 || usuario?.rol === 'distribuidor') ? empresa.nombre : 'COPAI'}
               </h1>
               <p className="text-[10px] text-slate-400 truncate flex items-center gap-1.5 mt-0.5">
                 <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: primaryColor }} />
                 <span>
-                  {usuario?.rol === 'superadmin' ? 'Superadmin' : (usuario?.rol === 'admin' ? 'Gerencia / Admin' : 'Operador')}
+                  {roleLabel}
                 </span>
               </p>
             </div>
@@ -1162,7 +1173,11 @@ export default function Layout() {
               style={({ isActive }) => isActive ? { backgroundColor: primaryColor } : {}}
             >
               <item.icon size={20} className="flex-shrink-0" />
-              {!collapsed && <span className="truncate">{item.label}</span>}
+              {!collapsed && (
+                <span className="truncate">
+                  {usuario?.rol === 'distribuidor' && item.distributorLabel ? item.distributorLabel : item.label}
+                </span>
+              )}
             </NavLink>
           ))}
         </nav>

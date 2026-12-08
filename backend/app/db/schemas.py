@@ -21,6 +21,67 @@ OptionalUTCDateTime = Annotated[
 ]
 
 
+# ============ DISTRIBUIDOR (SAAS B2B) ============
+class DistribuidorCreate(BaseModel):
+    nombre: str
+    ruc_dni: Optional[str] = None
+    email_contacto: Optional[EmailStr] = None
+    telefono: Optional[str] = None
+    logo_url: Optional[str] = None
+    color_primario: Optional[str] = "#0F172A"
+    plan_servicio: Optional[str] = "anual"
+    fecha_vencimiento: Optional[date] = None
+    corte_automatico: Optional[bool] = True
+    # Cuenta inicial de acceso del Distribuidor
+    usuario_nombre: str
+    usuario_email: EmailStr
+    usuario_password: str
+
+
+class DistribuidorUpdate(BaseModel):
+    nombre: Optional[str] = None
+    ruc_dni: Optional[str] = None
+    email_contacto: Optional[EmailStr] = None
+    telefono: Optional[str] = None
+    logo_url: Optional[str] = None
+    color_primario: Optional[str] = None
+    plan_servicio: Optional[str] = None
+    fecha_vencimiento: Optional[date] = None
+    corte_automatico: Optional[bool] = None
+    activo: Optional[bool] = None
+
+
+class DistribuidorAsignarDispositivos(BaseModel):
+    dispositivo_ids: List[int]
+
+
+class DistribuidorOut(BaseModel):
+    id: int
+    nombre: str
+    ruc_dni: Optional[str] = None
+    email_contacto: Optional[str] = None
+    telefono: Optional[str] = None
+    logo_url: Optional[str] = None
+    color_primario: Optional[str] = "#0F172A"
+    plan_servicio: Optional[str] = "anual"
+    fecha_vencimiento: Optional[date] = None
+    corte_automatico: Optional[bool] = True
+    activo: bool
+    created_at: OptionalUTCDateTime = None
+    dias_restantes: Optional[int] = None
+    estado_suscripcion: Optional[str] = "al_dia"
+    total_empresas: Optional[int] = 0
+    total_particulares: Optional[int] = 0
+    total_dispositivos: Optional[int] = 0
+    dispositivos_disponibles: Optional[int] = 0
+    total_vehiculos: Optional[int] = 0
+    usuario_principal_email: Optional[str] = None
+    usuario_principal_nombre: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+
 # ============ EMPRESA ============
 class EmpresaBase(BaseModel):
     nombre: str
@@ -169,6 +230,8 @@ class Empresa(EmpresaBase):
 
 class EmpresaOut(EmpresaBase):
     id: int
+    distribuidor_id: Optional[int] = None
+    distribuidor_nombre: Optional[str] = None
     activo: bool
     created_at: OptionalUTCDateTime = None
     total_vehiculos: Optional[int] = 0
@@ -201,6 +264,8 @@ class UsuarioUpdate(BaseModel):
 class UsuarioOut(UsuarioBase):
     id: int
     empresa_id: Optional[int] = None
+    distribuidor_id: Optional[int] = None
+    distribuidor_nombre: Optional[str] = None
     empresa_nombre: Optional[str] = None
     empresa_slug: Optional[str] = None
     empresa_tipo: Optional[str] = None
@@ -222,6 +287,7 @@ class UsuarioToken(BaseModel):
 # ============ DISPOSITIVO ============
 class DispositivoCreate(BaseModel):
     empresa_id: Optional[int] = None
+    distribuidor_id: Optional[int] = None
     imei: str = Field(..., pattern=r"^\d{15}$")
     numero_serie: str
     modelo: str = "FMC130"
@@ -249,6 +315,7 @@ class DispositivoCreate(BaseModel):
 
 class DispositivoUpdate(BaseModel):
     empresa_id: Optional[int] = None
+    distribuidor_id: Optional[int] = None
     imei: Optional[str] = Field(None, pattern=r"^\d{15}$")
     numero_serie: Optional[str] = None
     modelo: Optional[str] = None
@@ -279,6 +346,8 @@ class DispositivoOut(BaseModel):
     id: int
     empresa_id: Optional[int] = None
     empresa_nombre: Optional[str] = None
+    distribuidor_id: Optional[int] = None
+    distribuidor_nombre: Optional[str] = None
     imei: str
     numero_serie: str
     modelo: str

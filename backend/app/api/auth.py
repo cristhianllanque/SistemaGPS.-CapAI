@@ -4,7 +4,7 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from jose import jwt, JWTError
 
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_db, get_current_user, is_distributor_subscription_active
 from app.api.empresas import calcular_info_suscripcion
 from app.core import security
 from app.db import models, schemas
@@ -24,7 +24,26 @@ def login_access_token(db: Session = Depends(get_db), form_data: OAuth2PasswordR
             detail="SERVICIO_SUSPENDIDO: Tu usuario se encuentra desactivado temporalmente. Comunícate con tu administrador o soporte de Industrias CopAI (+51 974 342 536)."
         )
 
-    if user.rol != "superadmin" and user.empresa:
+    if user.rol == "distribuidor":
+        dist = user.distribuidor
+        if not dist or not dist.activo:
+            raise HTTPException(
+                status_code=403,
+                detail="SERVICIO_SUSPENDIDO: Tu cuenta de Socio Distribuidor se encuentra suspendida temporalmente. Comunícate con Industrias CopAI (+51 974 342 536)."
+            )
+        if not is_distributor_subscription_active(dist):
+            fecha_str = dist.fecha_vencimiento.strftime('%d/%m/%Y') if dist.fecha_vencimiento else ''
+            raise HTTPException(
+                status_code=403,
+                detail=f"SERVICIO_VENCIDO: Tu licencia de Distribuidor venció el {fecha_str}. Comunícate con Industrias CopAI (+51 974 342 536) para renovarla."
+            )
+    elif user.rol != "superadmin" and user.empresa:
+        if getattr(user.empresa, "distribuidor", None) is not None:
+            if not is_distributor_subscription_active(user.empresa.distribuidor):
+                raise HTTPException(
+                    status_code=403,
+                    detail="SERVICIO_SUSPENDIDO: El servicio de tu proveedor de monitoreo GPS se encuentra temporalmente en pausa. Comunícate con tu distribuidor."
+                )
         if not user.empresa.activo:
             raise HTTPException(
                 status_code=403,
@@ -43,11 +62,37 @@ def login_access_token(db: Session = Depends(get_db), form_data: OAuth2PasswordR
     
     access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     access_token = security.create_access_token(
-        data={"sub": user.email, "user_id": user.id, "empresa_id": user.empresa_id, "rol": user.rol}, expires_delta=access_token_expires
+        data={
+            "sub": user.email,
+            "user_id": user.id,
+            "empresa_id": user.empresa_id,
+            "distribuidor_id": user.distribuidor_id,
+            "rol": user.rol,
+        },
+        expires_delta=access_token_expires
     )
     
     user_out = schemas.UsuarioOut.model_validate(user)
-    if not user.empresa:
+    if user.rol == "distribuidor" and user.distribuidor:
+        dist = user.distribuidor
+        sub_info = calcular_info_suscripcion(dist)
+        empresa_data = schemas.Empresa(
+            id=0,
+            nombre=dist.nombre,
+            slug=f"dist-{dist.id}",
+            tipo="distribuidor",
+            logo_url=dist.logo_url,
+            color_primario=dist.color_primario or "#0F172A",
+            activo=dist.activo,
+            plan_servicio=sub_info["plan_servicio"],
+            fecha_vencimiento=sub_info["fecha_vencimiento"],
+            corte_automatico=sub_info["corte_automatico"],
+            dias_restantes=sub_info["dias_restantes"],
+            estado_suscripcion=sub_info["estado_suscripcion"],
+        )
+        user_out.empresa_nombre = dist.nombre
+        user_out.distribuidor_nombre = dist.nombre
+    elif not user.empresa:
         empresa_data = schemas.Empresa(
             id=0,
             nombre="Copai Telematics (Central)",
@@ -67,7 +112,14 @@ def login_access_token(db: Session = Depends(get_db), form_data: OAuth2PasswordR
         empresa_data.corte_automatico = sub_info["corte_automatico"]
         empresa_data.dias_restantes = sub_info["dias_restantes"]
         empresa_data.estado_suscripcion = sub_info["estado_suscripcion"]
+        if not empresa_data.logo_url and getattr(user.empresa, "distribuidor", None) and user.empresa.distribuidor.logo_url:
+            empresa_data.logo_url = user.empresa.distribuidor.logo_url
         user_out.empresa_nombre = user.empresa.nombre
+        user_out.empresa_slug = user.empresa.slug
+        user_out.empresa_tipo = user.empresa.tipo
+        if getattr(user.empresa, "distribuidor", None):
+            user_out.distribuidor_id = user.empresa.distribuidor_id
+            user_out.distribuidor_nombre = user.empresa.distribuidor.nombre
 
     return {
         "access_token": access_token,
@@ -82,7 +134,26 @@ def get_current_user_profile(
     current_user: models.Usuario = Depends(get_current_user)
 ):
     user_out = schemas.UsuarioOut.model_validate(current_user)
-    if not current_user.empresa:
+    if current_user.rol == "distribuidor" and current_user.distribuidor:
+        dist = current_user.distribuidor
+        sub_info = calcular_info_suscripcion(dist)
+        empresa_data = schemas.Empresa(
+            id=0,
+            nombre=dist.nombre,
+            slug=f"dist-{dist.id}",
+            tipo="distribuidor",
+            logo_url=dist.logo_url,
+            color_primario=dist.color_primario or "#0F172A",
+            activo=dist.activo,
+            plan_servicio=sub_info["plan_servicio"],
+            fecha_vencimiento=sub_info["fecha_vencimiento"],
+            corte_automatico=sub_info["corte_automatico"],
+            dias_restantes=sub_info["dias_restantes"],
+            estado_suscripcion=sub_info["estado_suscripcion"],
+        )
+        user_out.empresa_nombre = dist.nombre
+        user_out.distribuidor_nombre = dist.nombre
+    elif not current_user.empresa:
         empresa_data = schemas.Empresa(
             id=0,
             nombre="Copai Telematics (Central)",
@@ -102,7 +173,14 @@ def get_current_user_profile(
         empresa_data.corte_automatico = sub_info["corte_automatico"]
         empresa_data.dias_restantes = sub_info["dias_restantes"]
         empresa_data.estado_suscripcion = sub_info["estado_suscripcion"]
+        if not empresa_data.logo_url and getattr(current_user.empresa, "distribuidor", None) and current_user.empresa.distribuidor.logo_url:
+            empresa_data.logo_url = current_user.empresa.distribuidor.logo_url
         user_out.empresa_nombre = current_user.empresa.nombre
+        user_out.empresa_slug = current_user.empresa.slug
+        user_out.empresa_tipo = current_user.empresa.tipo
+        if getattr(current_user.empresa, "distribuidor", None):
+            user_out.distribuidor_id = current_user.empresa.distribuidor_id
+            user_out.distribuidor_nombre = current_user.empresa.distribuidor.nombre
 
     access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     fresh_token = security.create_access_token(
@@ -110,6 +188,7 @@ def get_current_user_profile(
             "sub": current_user.email,
             "user_id": current_user.id,
             "empresa_id": current_user.empresa_id,
+            "distribuidor_id": current_user.distribuidor_id,
             "rol": current_user.rol,
         },
         expires_delta=access_token_expires,

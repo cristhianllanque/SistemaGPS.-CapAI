@@ -3,7 +3,7 @@ import json
 import logging
 import os
 from typing import Optional
-from app.api.deps import is_company_subscription_active
+from app.api.deps import is_company_subscription_active, is_distributor_subscription_active
 from app.db.database import SessionLocal
 from app.db import models
 
@@ -362,6 +362,12 @@ def send_web_push_sync(
 
     sent_count = 0
     with SessionLocal() as db:
+        target_dist_id = None
+        if empresa_id is not None:
+            emp_dist_row = db.query(models.Empresa.distribuidor_id).filter(models.Empresa.id == empresa_id).first()
+            if emp_dist_row:
+                target_dist_id = emp_dist_row[0]
+
         rows = (
             db.query(models.PushSubscription, models.Usuario)
             .outerjoin(
@@ -391,14 +397,32 @@ def send_web_push_sync(
                     continue
                 if target_user_id is not None and int(user.id) != int(target_user_id):
                     continue
-                if user.rol != "superadmin" and not is_company_subscription_active(user.empresa):
+                if user.rol == "distribuidor":
+                    if not is_distributor_subscription_active(user.distribuidor):
+                        continue
+                elif user.rol != "superadmin" and not is_company_subscription_active(user.empresa):
                     continue
             else:
                 # Caso 2: Alerta vehicular de una empresa o cliente particular específico
-                # Aislamiento estricto: solo reciben la alerta los usuarios que pertenecen a esa empresa_id
-                if empresa_id is None or user.empresa_id is None or int(user.empresa_id) != int(empresa_id):
+                # Aislamiento estricto: reciben la alerta los usuarios de esa empresa_id
+                # y (si la empresa pertenece a un Distribuidor) el Distribuidor dueño de esa empresa.
+                is_company_user = (
+                    empresa_id is not None
+                    and user.empresa_id is not None
+                    and int(user.empresa_id) == int(empresa_id)
+                )
+                is_owner_distributor = (
+                    user.rol == "distribuidor"
+                    and target_dist_id is not None
+                    and user.distribuidor_id is not None
+                    and int(user.distribuidor_id) == int(target_dist_id)
+                )
+                if not is_company_user and not is_owner_distributor:
                     continue
-                if user.rol != "superadmin" and not is_company_subscription_active(user.empresa):
+                if is_owner_distributor:
+                    if not is_distributor_subscription_active(user.distribuidor):
+                        continue
+                elif user.rol != "superadmin" and not is_company_subscription_active(user.empresa):
                     continue
 
             if sub.endpoint.startswith("fcm://"):

@@ -5,7 +5,7 @@ import asyncio
 import os
 from contextlib import asynccontextmanager
 from jose import jwt, JWTError
-from app.api import auth, vehiculos, alertas, dispositivos, conductores, dashboard, reportes, usuarios, empresas, particulares, pwa
+from app.api import auth, vehiculos, alertas, dispositivos, conductores, dashboard, reportes, usuarios, empresas, particulares, pwa, distribuidores
 from app.websockets.manager import manager
 from app.core.config import settings
 from app.db.database import engine, Base, SessionLocal
@@ -35,8 +35,18 @@ def ensure_subscription_columns():
                     conn.execute(text("ALTER TABLE empresas ADD COLUMN fecha_vencimiento DATE NULL"))
                 if "corte_automatico" not in cols:
                     conn.execute(text("ALTER TABLE empresas ADD COLUMN corte_automatico BOOLEAN DEFAULT TRUE"))
+                if "distribuidor_id" not in cols:
+                    conn.execute(text("ALTER TABLE empresas ADD COLUMN distribuidor_id INT NULL"))
+            if "usuarios" in tables:
+                ucols = {c["name"] for c in inspector.get_columns("usuarios")}
+                if "distribuidor_id" not in ucols:
+                    conn.execute(text("ALTER TABLE usuarios ADD COLUMN distribuidor_id INT NULL"))
+                if engine.dialect.name in {"mysql", "mariadb"}:
+                    conn.execute(text("ALTER TABLE usuarios MODIFY COLUMN rol ENUM('superadmin','distribuidor','admin','operador') DEFAULT 'operador'"))
             if "dispositivos" in tables:
                 dcols = {c["name"] for c in inspector.get_columns("dispositivos")}
+                if "distribuidor_id" not in dcols:
+                    conn.execute(text("ALTER TABLE dispositivos ADD COLUMN distribuidor_id INT NULL"))
                 if "ultima_conexion" not in dcols:
                     conn.execute(text("ALTER TABLE dispositivos ADD COLUMN ultima_conexion DATETIME NULL"))
                 if "plan_sim" not in dcols:
@@ -275,6 +285,7 @@ app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 app.include_router(dashboard.router, prefix="/api/dashboard", tags=["dashboard"])
 app.include_router(empresas.router, prefix="/api/empresas", tags=["empresas"])
+app.include_router(distribuidores.router, prefix="/api/distribuidores", tags=["distribuidores"])
 app.include_router(particulares.router, prefix="/api/particulares", tags=["particulares"])
 app.include_router(dispositivos.router, prefix="/api/dispositivos", tags=["dispositivos"])
 app.include_router(conductores.router, prefix="/api/conductores", tags=["conductores"])
@@ -319,8 +330,13 @@ async def websocket_endpoint(websocket: WebSocket, empresa_id: int, token: str =
                 return
             live_user_id = db_user.id
             user_empresa_id = db_user.empresa_id
+            user_distribuidor_id = db_user.distribuidor_id
             user_rol = db_user.rol
-        if user_rol != 'superadmin':
+        if user_rol == 'distribuidor':
+            if user_distribuidor_id is None:
+                await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+                return
+        elif user_rol != 'superadmin':
             if user_empresa_id is None or int(user_empresa_id) != empresa_id:
                 await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
                 return
@@ -329,7 +345,14 @@ async def websocket_endpoint(websocket: WebSocket, empresa_id: int, token: str =
         return
 
     is_superadmin = (user_rol == 'superadmin')
-    await manager.connect(websocket, empresa_id, is_superadmin=is_superadmin, user_id=live_user_id)
+    ws_dist_id = user_distribuidor_id if user_rol == 'distribuidor' else None
+    await manager.connect(
+        websocket,
+        empresa_id,
+        is_superadmin=is_superadmin,
+        user_id=live_user_id,
+        distribuidor_id=ws_dist_id,
+    )
     try:
         while True:
             data = await websocket.receive_text()

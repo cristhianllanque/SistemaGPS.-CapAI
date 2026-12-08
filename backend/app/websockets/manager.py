@@ -9,11 +9,14 @@ class ConnectionManager:
     def __init__(self):
         # empresa_id -> lista de conexiones activas para esa empresa específica
         self.active_connections: Dict[int, List[WebSocket]] = {}
+        # distribuidor_id -> conexiones activas de un Distribuidor SaaS (solo recibe eventos de SUS clientes)
+        self.distribuidor_connections: Dict[int, Set[WebSocket]] = {}
         # Conexiones exclusivas de Superadmin (pueden ver eventos de toda la plataforma)
         self.superadmin_connections: Set[WebSocket] = set()
-        # Mapeo de cada conexión WebSocket a su usuario y empresa para revocación inmediata
+        # Mapeo de cada conexión WebSocket a su usuario, empresa y distribuidor para revocación inmediata
         self.connection_users: Dict[WebSocket, Optional[int]] = {}
         self.connection_empresas: Dict[WebSocket, int] = {}
+        self.connection_distribuidores: Dict[WebSocket, Optional[int]] = {}
         self.loop: Optional[asyncio.AbstractEventLoop] = None
 
     def set_loop(self, loop: asyncio.AbstractEventLoop):
@@ -25,6 +28,7 @@ class ConnectionManager:
         empresa_id: int,
         is_superadmin: bool = False,
         user_id: Optional[int] = None,
+        distribuidor_id: Optional[int] = None,
     ):
         if self.loop is None:
             try:
@@ -34,8 +38,11 @@ class ConnectionManager:
         await websocket.accept()
         self.connection_users[websocket] = user_id
         self.connection_empresas[websocket] = empresa_id
+        self.connection_distribuidores[websocket] = distribuidor_id
         if is_superadmin:
             self.superadmin_connections.add(websocket)
+        elif distribuidor_id is not None:
+            self.distribuidor_connections.setdefault(int(distribuidor_id), set()).add(websocket)
         else:
             if empresa_id not in self.active_connections:
                 self.active_connections[empresa_id] = []
@@ -44,7 +51,12 @@ class ConnectionManager:
     def disconnect(self, websocket: WebSocket, empresa_id: int = 0):
         self.superadmin_connections.discard(websocket)
         tracked_emp = self.connection_empresas.pop(websocket, empresa_id)
+        tracked_dist = self.connection_distribuidores.pop(websocket, None)
         self.connection_users.pop(websocket, None)
+        if tracked_dist is not None and tracked_dist in self.distribuidor_connections:
+            self.distribuidor_connections[tracked_dist].discard(websocket)
+            if not self.distribuidor_connections[tracked_dist]:
+                del self.distribuidor_connections[tracked_dist]
         for emp_key in {empresa_id, tracked_emp}:
             if emp_key in self.active_connections:
                 if websocket in self.active_connections[emp_key]:
@@ -101,12 +113,38 @@ class ConnectionManager:
     def revoke_empresa_sync(self, empresa_id: int):
         self._schedule_coro(self.close_empresa_connections(empresa_id))
 
+    async def close_distribuidor_connections(self, distribuidor_id: int):
+        """Cierra de inmediato todas las conexiones WebSocket de un distribuidor suspendido."""
+        targets = list(self.distribuidor_connections.get(int(distribuidor_id), set()))
+        for ws in targets:
+            self.disconnect(ws, self.connection_empresas.get(ws, 0))
+            try:
+                await ws.close(code=1008)
+            except Exception:
+                pass
+
+    def revoke_distribuidor_sync(self, distribuidor_id: int):
+        self._schedule_coro(self.close_distribuidor_connections(distribuidor_id))
+
+    def _resolve_empresa_distribuidor_id(self, empresa_id: Optional[int]) -> Optional[int]:
+        if empresa_id is None or not self.distribuidor_connections:
+            return None
+        try:
+            from app.db.database import SessionLocal
+            from app.db import models
+            with SessionLocal() as db:
+                row = db.query(models.Empresa.distribuidor_id).filter(models.Empresa.id == int(empresa_id)).first()
+                return int(row[0]) if (row and row[0] is not None) else None
+        except Exception:
+            return None
+
     async def broadcast_flota(self, empresa_id: Optional[int], message: dict):
         """
         Envía telemetría, alertas o sincronizaciones en vivo EXCLUSIVAMENTE a:
         1. Los operadores y administradores de la empresa involucrada (empresa_id).
-        2. Los Superadministradores de Copai.
-        NINGUNA OTRA EMPRESA O CLIENTE PARTICULAR RECIBE ESTE MENSAJE.
+        2. El Distribuidor SaaS dueño de esa empresa (si pertenece a un distribuidor).
+        3. Los Superadministradores de Copai.
+        NINGUNA OTRA EMPRESA, CLIENTE PARTICULAR NI OTRO DISTRIBUIDOR RECIBE ESTE MENSAJE.
         """
         payload = dict(message)
         payload["empresa_id"] = empresa_id
@@ -117,7 +155,16 @@ class ConnectionManager:
             for ws in self.active_connections[empresa_id]:
                 destinatarios.add(ws)
 
-        # 2. Conexiones de Superadmin
+        # 2. Conexiones del Distribuidor dueño de esa empresa (o si viene distribuidor_id explícito en message)
+        target_dist_id = payload.get("distribuidor_id")
+        if target_dist_id is None and empresa_id is not None:
+            target_dist_id = self._resolve_empresa_distribuidor_id(empresa_id)
+        if target_dist_id is not None:
+            payload["distribuidor_id"] = int(target_dist_id)
+            for ws in self.distribuidor_connections.get(int(target_dist_id), set()):
+                destinatarios.add(ws)
+
+        # 3. Conexiones de Superadmin
         for ws in self.superadmin_connections:
             destinatarios.add(ws)
 

@@ -7,7 +7,12 @@ from app.db import models
 from app.websockets.manager import manager
 
 
-def set_vehicle_device(db: Session, vehicle: models.Vehiculo, device_id: int | None) -> set[int]:
+def set_vehicle_device(
+    db: Session,
+    vehicle: models.Vehiculo,
+    device_id: int | None,
+    enforce_distribuidor_id: int | None = None,
+) -> set[int]:
     """Change the GPS link in the caller's transaction. Lock the vehicle before calling for existing rows."""
     device_ids = {id_ for id_ in (vehicle.dispositivo_id, device_id) if id_ is not None}
     if not device_ids:
@@ -27,6 +32,8 @@ def set_vehicle_device(db: Session, vehicle: models.Vehiculo, device_id: int | N
     if device_id is not None:
         if not target:
             raise HTTPException(404, "Dispositivo GPS no encontrado.")
+        if enforce_distribuidor_id is not None and target.distribuidor_id != enforce_distribuidor_id:
+            raise HTTPException(403, "Este dispositivo GPS no pertenece a tu stock de distribuidor.")
         if not target.activo or target.estado in {"mantenimiento", "baja"}:
             raise HTTPException(409, "El GPS seleccionado no está disponible para instalar.")
         conflict = db.query(models.Vehiculo.id).filter(

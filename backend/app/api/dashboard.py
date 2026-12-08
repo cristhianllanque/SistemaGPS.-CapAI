@@ -2,7 +2,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_db, get_current_user, get_allowed_empresa_ids
 from app.db import models, schemas
 
 router = APIRouter()
@@ -14,19 +14,39 @@ def get_dashboard_stats(
     db: Session = Depends(get_db),
     current_user: models.Usuario = Depends(get_current_user)
 ):
-    if current_user.rol == 'superadmin':
-        target_eid = empresa_id  # If None, global metrics
-    else:
-        target_eid = current_user.empresa_id if current_user.empresa_id is not None else -1
-
     disp_query = db.query(models.Dispositivo).filter(models.Dispositivo.activo == True)
     veh_query = db.query(models.Vehiculo).filter(models.Vehiculo.activo == True)
     cond_query = db.query(models.Conductor).filter(models.Conductor.activo == True)
 
-    if target_eid is not None:
-        disp_query = disp_query.filter(models.Dispositivo.empresa_id == target_eid)
-        veh_query = veh_query.filter(models.Vehiculo.empresa_id == target_eid)
-        cond_query = cond_query.filter(models.Conductor.empresa_id == target_eid)
+    allowed_ids = get_allowed_empresa_ids(db, current_user)
+    scoped_eids = None
+
+    if current_user.rol == 'distribuidor':
+        disp_query = disp_query.filter(models.Dispositivo.distribuidor_id == current_user.distribuidor_id)
+        if empresa_id is not None:
+            scoped_eids = [empresa_id] if (allowed_ids and empresa_id in allowed_ids) else []
+            disp_query = disp_query.filter(models.Dispositivo.empresa_id == empresa_id) if scoped_eids else disp_query.filter(models.Dispositivo.id == -1)
+        else:
+            scoped_eids = allowed_ids or []
+    elif allowed_ids is None:
+        # Superadmin
+        if empresa_id is not None:
+            scoped_eids = [empresa_id]
+            disp_query = disp_query.filter(models.Dispositivo.empresa_id == empresa_id)
+    else:
+        scoped_eids = allowed_ids
+        if scoped_eids:
+            disp_query = disp_query.filter(models.Dispositivo.empresa_id.in_(scoped_eids))
+        else:
+            disp_query = disp_query.filter(models.Dispositivo.id == -1)
+
+    if scoped_eids is not None:
+        if scoped_eids:
+            veh_query = veh_query.filter(models.Vehiculo.empresa_id.in_(scoped_eids))
+            cond_query = cond_query.filter(models.Conductor.empresa_id.in_(scoped_eids))
+        else:
+            veh_query = veh_query.filter(models.Vehiculo.id == -1)
+            cond_query = cond_query.filter(models.Conductor.id == -1)
 
     total_dispositivos = disp_query.count()
     dispositivos_disponibles = disp_query.filter(models.Dispositivo.estado == 'disponible').count()
@@ -38,8 +58,11 @@ def get_dashboard_stats(
 
     total_conductores = cond_query.count()
 
-    alerta_query = db.query(models.AlertaPanico).filter(models.AlertaPanico.estado == 'pendiente')
-    if target_eid is not None:
+    alerta_query = db.query(models.AlertaPanico).filter(
+        models.AlertaPanico.estado == 'pendiente',
+        models.AlertaPanico.tipo != 'exceso_velocidad',
+    )
+    if scoped_eids is not None:
         vehiculo_ids = [v.id for v in veh_query.all()]
         if vehiculo_ids:
             alerta_query = alerta_query.filter(models.AlertaPanico.vehiculo_id.in_(vehiculo_ids))

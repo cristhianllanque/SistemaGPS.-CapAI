@@ -722,3 +722,182 @@ class TestFleetLifecycle(unittest.TestCase):
         self.assertEqual(res_restore["comando"], "setdigout 0")
         cmds = vehiculos.listar_comandos_vehiculo(self.first.id, self.db, owner)
         self.assertEqual(len(cmds), 2)
+
+    def test_distribuidor_saas_full_isolation_and_stock_control(self):
+        from fastapi import BackgroundTasks
+        from app.api import distribuidores, empresas, particulares, usuarios, alertas
+        from app.api.deps import is_user_access_allowed
+
+        bg = BackgroundTasks()
+
+        # 1) Superadmin crea dos Distribuidores SaaS independientes: Iván SAC y Carlos EIRL
+        dist_ivan = distribuidores.crear_distribuidor(
+            schemas.DistribuidorCreate(
+                nombre="Iván SAC",
+                ruc_dni="20601112223",
+                telefono="987111222",
+                color_primario="#0284C7",
+                plan_servicio="anual",
+                usuario_nombre="Iván Quispe",
+                usuario_email="ivan@ivansac.com",
+                usuario_password="IvanPassword123",
+            ),
+            bg,
+            self.db,
+            self.admin,
+        )
+        dist_carlos = distribuidores.crear_distribuidor(
+            schemas.DistribuidorCreate(
+                nombre="Carlos EIRL",
+                ruc_dni="20609998887",
+                telefono="987999888",
+                color_primario="#059669",
+                plan_servicio="anual",
+                usuario_nombre="Carlos Mamani",
+                usuario_email="carlos@carloseirl.com",
+                usuario_password="CarlosPassword123",
+            ),
+            bg,
+            self.db,
+            self.admin,
+        )
+
+        user_ivan = self.db.query(models.Usuario).filter_by(email="ivan@ivansac.com").first()
+        user_carlos = self.db.query(models.Usuario).filter_by(email="carlos@carloseirl.com").first()
+        self.assertIsNotNone(user_ivan)
+        self.assertEqual(user_ivan.rol, "distribuidor")
+        self.assertEqual(user_ivan.distribuidor_id, dist_ivan.id)
+
+        # 2) Superadmin registra 2 GPS nuevos y asigna 1 a Iván SAC y 1 a Carlos EIRL (self.device_id queda en CopAI)
+        gps_ivan = dispositivos.create_dispositivo(
+            schemas.DispositivoCreate(imei="861111111111111", numero_serie="SN-IVAN-1", modelo="FMC920"),
+            self.db,
+            self.admin,
+        )
+        gps_carlos = dispositivos.create_dispositivo(
+            schemas.DispositivoCreate(imei="862222222222222", numero_serie="SN-CARLOS-1", modelo="FMC130"),
+            self.db,
+            self.admin,
+        )
+        distribuidores.asignar_dispositivos_a_distribuidor(
+            dist_ivan.id,
+            schemas.DistribuidorAsignarDispositivos(dispositivo_ids=[gps_ivan.id]),
+            self.db,
+            self.admin,
+        )
+        distribuidores.asignar_dispositivos_a_distribuidor(
+            dist_carlos.id,
+            schemas.DistribuidorAsignarDispositivos(dispositivo_ids=[gps_carlos.id]),
+            self.db,
+            self.admin,
+        )
+
+        # Iván solo ve SU GPS asignado (ni CopAI ni Carlos)
+        stock_ivan = dispositivos.list_dispositivos(None, None, self.db, user_ivan)
+        self.assertEqual([d.id for d in stock_ivan], [gps_ivan.id])
+
+        # Iván NO puede registrar IMEIs piratas ni borrar equipos GPS
+        with self.assertRaises(HTTPException) as ctx_create_dev:
+            dispositivos.create_dispositivo(
+                schemas.DispositivoCreate(imei="869999999999999", numero_serie="SN-PIRATA", modelo="FMC920"),
+                self.db,
+                user_ivan,
+            )
+        self.assertEqual(ctx_create_dev.exception.status_code, 403)
+
+        with self.assertRaises(HTTPException) as ctx_del_dev:
+            dispositivos.delete_dispositivo(gps_ivan.id, self.db, user_ivan)
+        self.assertEqual(ctx_del_dev.exception.status_code, 403)
+
+        # Iván SÍ puede activar corte de motor en su propio GPS
+        updated_gps = dispositivos.update_dispositivo(
+            gps_ivan.id,
+            schemas.DispositivoUpdate(tiene_corte_motor=True, notas="Relé instalado por Iván"),
+            self.db,
+            user_ivan,
+        )
+        self.assertTrue(updated_gps.tiene_corte_motor)
+
+        # 3) Iván crea su propio Cliente Particular usando SU GPS de stock
+        part_ivan = particulares.create_cliente_particular(
+            schemas.ClienteParticularCreate(
+                nombre="Cliente de Iván",
+                documento="44556677",
+                telefono="999111000",
+                email="cliente.ivan@gmail.com",
+                password="ClientePassword1",
+                placa="IVA-101",
+                marca="Toyota",
+                modelo="Yaris",
+                dispositivo_id=gps_ivan.id,
+            ),
+            bg,
+            self.db,
+            user_ivan,
+        )
+        self.assertEqual(part_ivan["vehiculo"]["placa"], "IVA-101")
+
+        # Iván NO puede robar el GPS de Carlos ni registrar un IMEI desconocido al crear otro particular
+        with self.assertRaises(HTTPException) as ctx_steal:
+            particulares.create_cliente_particular(
+                schemas.ClienteParticularCreate(
+                    nombre="Intento Robo GPS",
+                    email="robo@gmail.com",
+                    password="Password123",
+                    placa="ROB-999",
+                    dispositivo_id=gps_carlos.id,
+                ),
+                bg,
+                self.db,
+                user_ivan,
+            )
+        self.assertEqual(ctx_steal.exception.status_code, 403)
+
+        with self.assertRaises(HTTPException) as ctx_pirate:
+            particulares.create_cliente_particular(
+                schemas.ClienteParticularCreate(
+                    nombre="Intento IMEI Nuevo",
+                    email="pirata@gmail.com",
+                    password="Password123",
+                    placa="PIR-888",
+                    imei="868888888888888",
+                    modelo_gps="FMC920",
+                ),
+                bg,
+                self.db,
+                user_ivan,
+            )
+        self.assertEqual(ctx_pirate.exception.status_code, 403)
+
+        # 4) Aislamiento total de visibilidad en 3 vías (CopAI <-> Iván <-> Carlos)
+        # Iván ve solo su vehículo IVA-101 (no los de CopAI)
+        vehs_ivan = vehiculos.list_vehiculos(None, None, None, self.db, user_ivan)
+        self.assertEqual([v.placa for v in vehs_ivan], ["IVA-101"])
+
+        # Carlos NO ve nada de Iván ni de CopAI
+        vehs_carlos = vehiculos.list_vehiculos(None, None, None, self.db, user_carlos)
+        self.assertEqual(vehs_carlos, [])
+        parts_carlos = particulares.list_clientes_particulares(False, self.db, user_carlos)
+        self.assertEqual(parts_carlos, [])
+
+        # Superadmin puede separar limpiamente scope='copai' vs scope='distribuidores'
+        parts_copai_only = particulares.list_clientes_particulares(False, self.db, self.admin, scope="copai")
+        parts_dist_only = particulares.list_clientes_particulares(False, self.db, self.admin, scope="distribuidores")
+        self.assertFalse(any(p["id"] == part_ivan["id"] for p in parts_copai_only))
+        self.assertTrue(any(p["id"] == part_ivan["id"] and p["distribuidor_nombre"] == "Iván SAC" for p in parts_dist_only))
+
+        # 5) Suspensión en cascada: si Superadmin suspende a Iván SAC, se bloquea Iván Y su cliente
+        client_ivan_user = self.db.query(models.Usuario).filter_by(email="cliente.ivan@gmail.com").first()
+        self.assertTrue(is_user_access_allowed(user_ivan))
+        self.assertTrue(is_user_access_allowed(client_ivan_user))
+
+        distribuidores.gestionar_suscripcion_distribuidor(
+            dist_ivan.id,
+            schemas.SuscripcionAccionRequest(accion="suspender"),
+            self.db,
+            self.admin,
+        )
+        self.db.refresh(user_ivan)
+        self.db.refresh(client_ivan_user)
+        self.assertFalse(is_user_access_allowed(user_ivan))
+        self.assertFalse(is_user_access_allowed(client_ivan_user))

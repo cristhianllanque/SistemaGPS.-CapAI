@@ -3,7 +3,7 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Map, Truck, AlertTriangle, Route, User, Building2, Shield,
   LayoutGrid, Radio, Link2, Users, Car, Activity, LayoutDashboard,
-  X, LogOut, Smartphone, ChevronRight
+  X, LogOut, Smartphone, ChevronRight, Store
 } from 'lucide-react';
 
 export default function MobileBottomNav({
@@ -50,8 +50,9 @@ export default function MobileBottomNav({
       { to: '/dashboard', icon: Shield, label: 'Central' },
     ];
     drawerTitle = 'Módulos de Superadministrador';
-    drawerSubtitle = 'Control total de equipos Teltonika, empresas y usuarios';
+    drawerSubtitle = 'Control total de equipos Teltonika, distribuidores y clientes';
     drawerModules = [
+      { to: '/distribuidores', icon: Store, label: 'Distribuidores', desc: 'Socios SaaS y stock GPS', color: '#0EA5E9' },
       { to: '/dispositivos', icon: Radio, label: 'Dispositivos GPS', desc: 'Registrar equipos Teltonika', color: '#2563EB' },
       { to: '/vinculacion', icon: Link2, label: 'Vinculación GPS', desc: 'Unir GPS, unidad y chofer', color: '#7C3AED' },
       { to: '/empresas', icon: Building2, label: 'Empresas Clientes', desc: 'Subdominios y flotas', color: '#4F46E5' },
@@ -62,6 +63,26 @@ export default function MobileBottomNav({
       { to: '/usuarios', icon: Shield, label: 'Usuarios y Accesos', desc: 'Cuentas y verificación', color: '#E11D48' },
       { to: '/reportes', icon: Activity, label: 'Reportes', desc: 'Métricas y exportación', color: '#475569' },
       { to: '/dashboard', icon: LayoutDashboard, label: 'Panel Central', desc: 'Resumen global COPAI', color: '#6366F1' },
+    ];
+  } else if (rol === 'distribuidor') {
+    navItems = [
+      { to: '/monitoreo', icon: Map, label: 'Mapa' },
+      { to: '/particulares', icon: Car, label: 'Clientes' },
+      { to: '/alertas', icon: AlertTriangle, label: 'Alertas', badge: activeAlertCount },
+      { to: '/dashboard', icon: LayoutDashboard, label: 'Mi Panel' },
+    ];
+    drawerTitle = `Panel ${empresa?.nombre || 'Distribuidor'}`;
+    drawerSubtitle = 'Administra tu stock GPS, clientes particulares y flotas';
+    drawerModules = [
+      { to: '/dispositivos', icon: Radio, label: 'Mi Stock GPS', desc: 'Equipos asignados a mi cuenta', color: '#0EA5E9' },
+      { to: '/particulares', icon: Car, label: 'Particulares', desc: 'Mis clientes con auto propio', color: '#0D9488' },
+      { to: '/empresas', icon: Building2, label: 'Mis Empresas', desc: 'Flotas corporativas propias', color: '#4F46E5' },
+      { to: '/vinculacion', icon: Link2, label: 'Vinculación GPS', desc: 'Instalar GPS en vehículos', color: '#7C3AED' },
+      { to: '/vehiculos', icon: Truck, label: 'Vehículos', desc: 'Unidades de mis clientes', color: '#16A34A' },
+      { to: '/conductores', icon: Users, label: 'Conductores', desc: 'Choferes registrados', color: '#D97706' },
+      { to: '/historial-rutas', icon: Route, label: 'Historial de Rutas', desc: 'Reproducción y paradas', color: '#0284C7' },
+      { to: '/usuarios', icon: Shield, label: 'Usuarios y Accesos', desc: 'Accesos de mis clientes', color: '#E11D48' },
+      { to: '/reportes', icon: Activity, label: 'Reportes', desc: 'Exportar Excel y PDF', color: '#475569' },
     ];
   } else if (rol === 'admin') {
     navItems = [

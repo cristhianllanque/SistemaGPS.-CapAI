@@ -122,7 +122,11 @@ export default function ParticularesPage() {
   const emailDebounceRef = useRef(null);
 
   const token = localStorage.getItem('token');
-  const isSuperAdmin = JSON.parse(localStorage.getItem('usuario') || '{}')?.rol === 'superadmin';
+  const usuarioInfo = JSON.parse(localStorage.getItem('usuario') || '{}') || {};
+  const isOnlySuperAdmin = usuarioInfo?.rol === 'superadmin';
+  const isDistribuidor = usuarioInfo?.rol === 'distribuidor';
+  const isSuperAdmin = isOnlySuperAdmin || isDistribuidor;
+  const [scopeFilter, setScopeFilter] = useState(isOnlySuperAdmin ? 'copai' : '');
   const headers = { Authorization: `Bearer ${token}` };
 
   const verifyParticularEmail = async (rawEmail) => {
@@ -167,13 +171,15 @@ export default function ParticularesPage() {
   const fetchData = async (silent = false) => {
     if (!silent) setLoading(true);
     try {
+      const partParams = { inactivos: verBajas };
+      if (isOnlySuperAdmin && scopeFilter) partParams.scope = scopeFilter;
       const [resPart, resDisp] = await Promise.all([
-        axios.get(`${API_BASE_URL}/api/particulares/`, { headers, params: { inactivos: verBajas } }),
-        axios.get(`${API_BASE_URL}/api/dispositivos/`, { headers })
+        axios.get(`${API_BASE_URL}/api/particulares/`, { headers, params: partParams }),
+        axios.get(`${API_BASE_URL}/api/dispositivos/disponibles`, { headers })
       ]);
       setClientes(resPart.data);
-      // Filtrar dispositivos disponibles para asignación rápida
-      setDispositivosDisp(resDisp.data.filter(d => d.estado === 'disponible'));
+      // Dispositivos disponibles del stock correspondiente (central para CopAI o stock propio para Distribuidor)
+      setDispositivosDisp(Array.isArray(resDisp.data) ? resDisp.data : []);
     } catch (err) {
       console.error("Error al cargar clientes particulares", err);
     } finally {
@@ -183,7 +189,7 @@ export default function ParticularesPage() {
 
   useEffect(() => {
     fetchData(false);
-  }, [verBajas]);
+  }, [verBajas, scopeFilter]);
 
   useLiveSync(['particulares', 'empresas', 'vehiculos', 'dispositivos'], () => {
     fetchData(true);
@@ -556,20 +562,45 @@ export default function ParticularesPage() {
         </button>
       </div>
 
-      {/* Tabs: Activos / Dados de baja */}
-      <div className="flex items-center gap-2">
-        <button
-          onClick={() => setVerBajas(false)}
-          className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 ${!verBajas ? 'bg-teal-600 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'}`}
-        >
-          <UserCheck className="w-4 h-4" /> Activos
-        </button>
-        <button
-          onClick={() => setVerBajas(true)}
-          className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 ${verBajas ? 'bg-slate-700 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'}`}
-        >
-          <Archive className="w-4 h-4" /> Dados de baja
-        </button>
+      {/* Tabs: Activos / Dados de baja + Filtro de Ámbito Superadmin */}
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setVerBajas(false)}
+            className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 cursor-pointer ${!verBajas ? 'bg-teal-600 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'}`}
+          >
+            <UserCheck className="w-4 h-4" /> Activos
+          </button>
+          <button
+            onClick={() => setVerBajas(true)}
+            className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 cursor-pointer ${verBajas ? 'bg-slate-700 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'}`}
+          >
+            <Archive className="w-4 h-4" /> Dados de baja
+          </button>
+        </div>
+
+        {isOnlySuperAdmin && (
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {[
+              { value: 'copai', label: 'Directos CopAI' },
+              { value: 'distribuidores', label: 'De Distribuidores' },
+              { value: '', label: 'Todos' },
+            ].map((tab) => (
+              <button
+                key={tab.value}
+                type="button"
+                onClick={() => setScopeFilter(tab.value)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                  scopeFilter === tab.value
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Clients Grid */}
@@ -613,9 +644,16 @@ export default function ParticularesPage() {
                   </div>
                 </div>
 
-                <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 text-[11px] font-bold rounded-full">
-                  Particular
-                </span>
+                <div className="flex flex-col items-end gap-1">
+                  <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 text-[11px] font-bold rounded-full">
+                    Particular
+                  </span>
+                  {c.distribuidor_nombre && (
+                    <span className="px-2 py-0.5 bg-sky-50 text-sky-700 border border-sky-200 text-[10px] font-extrabold rounded-full">
+                      Socio: {c.distribuidor_nombre}
+                    </span>
+                  )}
+                </div>
               </div>
 
               {/* Card Body */}

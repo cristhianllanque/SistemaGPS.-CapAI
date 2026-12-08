@@ -88,8 +88,20 @@ def send_welcome_email(
     Diseño HTML responsivo, moderno y con alta entregabilidad en Gmail/Outlook.
     """
     es_empresa = (tipo == "empresa")
+    es_distribuidor = (tipo == "distribuidor")
     
-    if es_empresa and empresa_slug:
+    if es_distribuidor:
+        login_url = f"{settings.FRONTEND_URL}/login"
+        subtitulo_tipo = f"Panel Socio Distribuidor - {entidad_o_placa or 'Distribuidor'}"
+        detalle_label = "Distribuidor / Razón Social:"
+        bienvenida_msg = (
+            f"¡Bienvenido a la red de Socios Distribuidores de <strong>Industrias Copai</strong>! "
+            f"Tu panel exclusivo SaaS ha sido activado para <strong>{entidad_o_placa or 'tu organización'}</strong>. "
+            f"Desde tu consola web y aplicación móvil podrás administrar tu stock de equipos GPS asignados, "
+            f"registrar tus propios clientes particulares y empresas, vincular unidades y monitorear en tiempo real."
+        )
+        btn_label = "🚀 Ingresar a Mi Panel Distribuidor"
+    elif es_empresa and empresa_slug:
         if "industriascopai.com" in settings.FRONTEND_URL:
             login_url = f"https://{empresa_slug}.industriascopai.com/login?login=true"
         else:

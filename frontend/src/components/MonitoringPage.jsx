@@ -50,10 +50,11 @@ export default function MonitoringPage() {
   const { vehiculos, setVehiculos, loading: fleetLoading, fleetError, refresh: refreshVehiculosSilently, receiveTelemetry } = useFleetVehicles(token);
   const headers = { Authorization: `Bearer ${token}` };
   
-  // wsEmpresaId mantiene la misma URL compartida con Layout.jsx (Superadmin recibe todas las empresas en el mismo socket)
-  const wsEmpresaId = empresa?.id || 1;
-  const isSuperAdmin = usuario?.rol === 'superadmin';
-  const canEditSpeedLimit = usuario?.rol === 'superadmin' || usuario?.rol === 'admin';
+  // wsEmpresaId mantiene la misma URL compartida con Layout.jsx (Superadmin y Distribuidor reciben sus empresas en el mismo socket)
+  const isDistribuidor = usuario?.rol === 'distribuidor';
+  const wsEmpresaId = isDistribuidor ? 0 : (empresa?.id || 1);
+  const isSuperAdmin = usuario?.rol === 'superadmin' || isDistribuidor;
+  const canEditSpeedLimit = usuario?.rol === 'superadmin' || isDistribuidor || usuario?.rol === 'admin';
 
   // Filtro de flota (solo Superadmin): 'all' | 'particulares' | '<empresa_id>'
   const [empresaFilter, setEmpresaFilter] = useState('all');
@@ -265,7 +266,10 @@ export default function MonitoringPage() {
     onMessage: (event) => {
       const message = readFlotaMessage(event);
       if (message?.type !== 'telemetria') return;
-      if (!isSuperAdmin && (!empresa?.id || Number(message.empresa_id) !== Number(empresa.id))) return;
+      const isAuthorized = usuario?.rol === 'superadmin'
+        || (isDistribuidor && usuario?.distribuidor_id && Number(message.distribuidor_id) === Number(usuario.distribuidor_id))
+        || (empresa?.id && Number(message.empresa_id) === Number(empresa.id));
+      if (!isAuthorized) return;
       if (message.limite_velocidad && Number(message.empresa_id) === Number(effectiveSpeedEmpresaId)) {
         setLimiteVelocidad(message.limite_velocidad);
       }

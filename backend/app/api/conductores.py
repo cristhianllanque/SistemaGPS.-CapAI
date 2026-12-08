@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from typing import List, Optional
 
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_db, get_current_user, get_allowed_empresa_ids, can_manage_empresa
 from app.db import models, schemas
 from app.websockets.manager import manager
 
@@ -17,11 +17,19 @@ def list_conductores(
     current_user: models.Usuario = Depends(get_current_user)
 ):
     query = db.query(models.Conductor).filter(models.Conductor.activo == True)
-    if current_user.rol == 'superadmin':
+    allowed_ids = get_allowed_empresa_ids(db, current_user)
+    if allowed_ids is None:
         if empresa_id:
             query = query.filter(models.Conductor.empresa_id == empresa_id)
     else:
-        query = query.filter(models.Conductor.empresa_id == current_user.empresa_id)
+        if not allowed_ids:
+            return []
+        if empresa_id:
+            if empresa_id not in allowed_ids:
+                return []
+            query = query.filter(models.Conductor.empresa_id == empresa_id)
+        else:
+            query = query.filter(models.Conductor.empresa_id.in_(allowed_ids))
 
     if search:
         query = query.filter(
@@ -35,6 +43,8 @@ def list_conductores(
         data = schemas.ConductorOut.model_validate(c)
         if c.vehiculo:
             data.vehiculo_placa = c.vehiculo.placa
+        if c.empresa:
+            data.empresa_nombre = c.empresa.nombre
         result.append(data)
     return result
 
@@ -46,23 +56,31 @@ def list_conductores_disponibles(
     current_user: models.Usuario = Depends(get_current_user)
 ):
     """Conductores que no están asignados a ningún vehículo"""
-    if current_user.rol == 'superadmin':
-        target_empresa_id = empresa_id
-    else:
-        target_empresa_id = current_user.empresa_id if current_user.empresa_id is not None else -1
+    allowed_ids = get_allowed_empresa_ids(db, current_user)
 
-    # Get all conductor IDs that are assigned to a vehicle
     assigned_query = db.query(models.Vehiculo.conductor_id).filter(
         models.Vehiculo.conductor_id.isnot(None),
         models.Vehiculo.activo == True
     )
-    if target_empresa_id is not None:
-        assigned_query = assigned_query.filter(models.Vehiculo.empresa_id == target_empresa_id)
-    assigned_ids = [v.conductor_id for v in assigned_query.all()]
-
     cond_query = db.query(models.Conductor).filter(models.Conductor.activo == True)
-    if target_empresa_id is not None:
-        cond_query = cond_query.filter(models.Conductor.empresa_id == target_empresa_id)
+
+    if allowed_ids is None:
+        if empresa_id is not None:
+            assigned_query = assigned_query.filter(models.Vehiculo.empresa_id == empresa_id)
+            cond_query = cond_query.filter(models.Conductor.empresa_id == empresa_id)
+    else:
+        if not allowed_ids:
+            return []
+        if empresa_id is not None:
+            if empresa_id not in allowed_ids:
+                return []
+            assigned_query = assigned_query.filter(models.Vehiculo.empresa_id == empresa_id)
+            cond_query = cond_query.filter(models.Conductor.empresa_id == empresa_id)
+        else:
+            assigned_query = assigned_query.filter(models.Vehiculo.empresa_id.in_(allowed_ids))
+            cond_query = cond_query.filter(models.Conductor.empresa_id.in_(allowed_ids))
+
+    assigned_ids = [v.conductor_id for v in assigned_query.all()]
     if assigned_ids:
         cond_query = cond_query.filter(~models.Conductor.id.in_(assigned_ids))
 
@@ -76,11 +94,8 @@ def get_conductor(
     db: Session = Depends(get_db),
     current_user: models.Usuario = Depends(get_current_user)
 ):
-    c = db.query(models.Conductor).filter(
-        models.Conductor.id == conductor_id,
-        models.Conductor.empresa_id == current_user.empresa_id
-    ).first()
-    if not c:
+    c = db.query(models.Conductor).filter(models.Conductor.id == conductor_id).first()
+    if not c or not can_manage_empresa(db, current_user, c.empresa_id):
         raise HTTPException(status_code=404, detail="Conductor no encontrado")
     data = schemas.ConductorOut.model_validate(c)
     if c.vehiculo:
@@ -94,17 +109,22 @@ def create_conductor(
     db: Session = Depends(get_db),
     current_user: models.Usuario = Depends(get_current_user)
 ):
-    if current_user.rol != 'superadmin':
-        raise HTTPException(status_code=403, detail="Acción permitida exclusivamente para el Administrador Principal (Copai)")
+    if current_user.rol not in ('superadmin', 'distribuidor'):
+        raise HTTPException(status_code=403, detail="Acción permitida exclusivamente para el Administrador Principal o Distribuidor")
 
     exists = db.query(models.Conductor).filter(models.Conductor.dni == payload.dni).first()
     if exists:
         raise HTTPException(status_code=400, detail="Ya existe un conductor con ese DNI")
 
-    target_empresa_id = payload.empresa_id if (current_user.rol == 'superadmin' and payload.empresa_id) else current_user.empresa_id
-    if not target_empresa_id:
-        emp_default = db.query(models.Empresa).first()
-        target_empresa_id = emp_default.id if emp_default else 1
+    if current_user.rol == 'distribuidor':
+        if not payload.empresa_id or not can_manage_empresa(db, current_user, payload.empresa_id):
+            raise HTTPException(status_code=403, detail="Debes seleccionar una empresa perteneciente a tu cuenta de distribuidor")
+        target_empresa_id = payload.empresa_id
+    else:
+        target_empresa_id = payload.empresa_id or current_user.empresa_id
+        if not target_empresa_id:
+            emp_default = db.query(models.Empresa).first()
+            target_empresa_id = emp_default.id if emp_default else 1
 
     cond_data = payload.model_dump()
     cond_data["empresa_id"] = target_empresa_id
@@ -128,14 +148,16 @@ def update_conductor(
     db: Session = Depends(get_db),
     current_user: models.Usuario = Depends(get_current_user)
 ):
-    if current_user.rol != 'superadmin':
-        raise HTTPException(status_code=403, detail="Acción permitida exclusivamente para el Administrador Principal (Copai)")
+    if current_user.rol not in ('superadmin', 'distribuidor'):
+        raise HTTPException(status_code=403, detail="Acción permitida exclusivamente para el Administrador Principal o Distribuidor")
 
     c = db.query(models.Conductor).filter(models.Conductor.id == conductor_id).first()
-    if not c:
+    if not c or not can_manage_empresa(db, current_user, c.empresa_id):
         raise HTTPException(status_code=404, detail="Conductor no encontrado")
 
     update_data = payload.model_dump(exclude_unset=True)
+    if "empresa_id" in update_data and not can_manage_empresa(db, current_user, update_data["empresa_id"]):
+        raise HTTPException(status_code=403, detail="No tienes permisos sobre la empresa destino")
 
     if "dni" in update_data:
         exists = db.query(models.Conductor).filter(
@@ -165,11 +187,11 @@ def delete_conductor(
     db: Session = Depends(get_db),
     current_user: models.Usuario = Depends(get_current_user)
 ):
-    if current_user.rol != 'superadmin':
-        raise HTTPException(status_code=403, detail="Acción permitida exclusivamente para el Administrador Principal (Copai)")
+    if current_user.rol not in ('superadmin', 'distribuidor'):
+        raise HTTPException(status_code=403, detail="Acción permitida exclusivamente para el Administrador Principal o Distribuidor")
 
     c = db.query(models.Conductor).filter(models.Conductor.id == conductor_id).first()
-    if not c:
+    if not c or not can_manage_empresa(db, current_user, c.empresa_id):
         raise HTTPException(status_code=404, detail="Conductor no encontrado")
 
     # Check if assigned to a vehicle

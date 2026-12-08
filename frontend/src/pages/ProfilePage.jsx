@@ -23,6 +23,8 @@ export default function ProfilePage() {
     ? 'Cliente Particular'
     : (usuario?.rol === 'superadmin'
         ? 'Superadministrador Central'
+        : usuario?.rol === 'distribuidor'
+        ? 'Socio Distribuidor (SaaS)'
         : (usuario?.rol === 'admin' ? 'Gerencia / Administrador' : 'Operador de Monitoreo'));
 
   const [currentPassword, setCurrentPassword] = useState('');

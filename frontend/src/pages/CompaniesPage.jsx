@@ -118,6 +118,10 @@ export default function CompaniesPage() {
   const emailDebounceRef = useRef(null);
 
   const token = localStorage.getItem('token');
+  const usuarioInfo = JSON.parse(localStorage.getItem('usuario') || '{}') || {};
+  const isSuperAdmin = usuarioInfo.rol === 'superadmin';
+  const isDistribuidor = usuarioInfo.rol === 'distribuidor';
+  const [scopeFilter, setScopeFilter] = useState(isSuperAdmin ? 'copai' : '');
   const headers = { Authorization: `Bearer ${token}` };
 
   const verifyGerenteEmail = async (rawEmail) => {
@@ -161,7 +165,9 @@ export default function CompaniesPage() {
   const fetchEmpresas = async (silent = false) => {
     try {
       if (!silent) setLoading(true);
-      const res = await axios.get(`${API}/api/empresas/`, { headers });
+      const params = {};
+      if (isSuperAdmin && scopeFilter) params.scope = scopeFilter;
+      const res = await axios.get(`${API}/api/empresas/`, { headers, params });
       setEmpresas(res.data);
     } catch (err) {
       console.error("Error al cargar empresas:", err);
@@ -172,7 +178,7 @@ export default function CompaniesPage() {
 
   useEffect(() => {
     fetchEmpresas(false);
-  }, []);
+  }, [scopeFilter]);
 
   useLiveSync(['empresas', 'vehiculos', 'dispositivos'], () => {
     fetchEmpresas(true);
@@ -454,10 +460,12 @@ export default function CompaniesPage() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-3">
             <Building2 className="text-indigo-600" size={28} />
-            Gestión Multi-Empresa Copai
+            {isDistribuidor ? 'Mis Empresas Clientes' : 'Gestión Multi-Empresa Copai'}
           </h1>
           <p className="text-sm text-slate-500 mt-1">
-            Administra las empresas clientes, personaliza su identidad corporativa y aprovisiona sus cuentas de gerencia.
+            {isDistribuidor
+              ? 'Administra las flotas corporativas de tus clientes, su marca y sus cuentas de gerencia.'
+              : 'Administra las empresas clientes, personaliza su identidad corporativa y aprovisiona sus cuentas de gerencia.'}
           </p>
         </div>
 
@@ -468,12 +476,36 @@ export default function CompaniesPage() {
             setEmailConfirmed(false);
             setShowCreateModal(true);
           }}
-          className="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-4 py-2.5 rounded-xl shadow-lg shadow-indigo-500/20 flex items-center gap-2 transition-all active:scale-95 text-sm"
+          className="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-4 py-2.5 rounded-xl shadow-lg shadow-indigo-500/20 flex items-center gap-2 transition-all active:scale-95 text-sm cursor-pointer"
         >
           <Plus size={18} />
           Nueva Empresa Cliente
         </button>
       </div>
+
+      {/* Selector de ámbito exclusivo Superadmin (no mezclar CopAI directos con Distribuidores) */}
+      {isSuperAdmin && (
+        <div className="flex items-center gap-2 flex-wrap">
+          {[
+            { value: 'copai', label: 'Directos CopAI' },
+            { value: 'distribuidores', label: 'De Distribuidores SaaS' },
+            { value: '', label: 'Todas las Empresas' },
+          ].map((tab) => (
+            <button
+              key={tab.value}
+              type="button"
+              onClick={() => setScopeFilter(tab.value)}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                scopeFilter === tab.value
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Search and Overview Counters */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
@@ -560,9 +592,16 @@ export default function CompaniesPage() {
                         </div>
                       )}
                       <div>
-                        <h2 className="font-bold text-slate-900 group-hover:text-indigo-600 transition-colors">
-                          {emp.nombre}
-                        </h2>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h2 className="font-bold text-slate-900 group-hover:text-indigo-600 transition-colors">
+                            {emp.nombre}
+                          </h2>
+                          {emp.distribuidor_nombre && (
+                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200">
+                              Socio: {emp.distribuidor_nombre}
+                            </span>
+                          )}
+                        </div>
                         <div className="flex items-center gap-2 flex-wrap mt-0.5">
                           {emp.documento && (
                             <span className="text-[11px] font-semibold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md font-mono border border-slate-200">

@@ -19,6 +19,11 @@ const ROLE_INFO = {
     sublabel: 'Dueño • Control total de empresas y sistema',
     badgeClass: 'bg-purple-100 text-purple-800 border border-purple-200',
   },
+  distribuidor: {
+    label: 'Socio Distribuidor',
+    sublabel: 'SaaS B2B • Gestiona su propio stock GPS y clientes',
+    badgeClass: 'bg-sky-100 text-sky-800 border border-sky-200',
+  },
   admin: {
     label: 'Gerente de Empresa',
     sublabel: 'Administra vehículos, conductores y reportes de su flota',
@@ -67,13 +72,15 @@ export default function UsersPage() {
 
   const currentUser = JSON.parse(localStorage.getItem('usuario') || '{}');
   const isSuperadmin = currentUser.rol === 'superadmin';
-  const isAdmin = currentUser.rol === 'admin' || isSuperadmin;
+  const isDistribuidor = currentUser.rol === 'distribuidor';
+  const isMultiClient = isSuperadmin || isDistribuidor;
+  const isAdmin = currentUser.rol === 'admin' || isMultiClient;
 
   const fetchData = async (silent = false) => {
     try {
       if (!silent) setLoading(true);
       const requests = [axios.get(`${API}/api/usuarios/`, { headers })];
-      if (isSuperadmin) {
+      if (isMultiClient) {
         requests.push(axios.get(`${API}/api/empresas/`, { headers }));
       }
       const [usrRes, empRes] = await Promise.all(requests);
@@ -158,7 +165,7 @@ export default function UsersPage() {
     setEditingOriginalEmail('');
     setEmailCheck(null);
     setEmailConfirmed(false);
-    const defaultEmpresaId = isSuperadmin
+    const defaultEmpresaId = isMultiClient
       ? (empresas[0]?.id ? String(empresas[0].id) : '')
       : String(currentUser.empresa_id || '');
     setForm({
@@ -201,8 +208,8 @@ export default function UsersPage() {
     }
 
     // Validar que todo Gerente u Operador tenga una empresa asignada
-    const rolFinal = form.es_global ? 'superadmin' : (form.rol === 'superadmin' ? 'admin' : form.rol);
-    if (rolFinal !== 'superadmin' && isSuperadmin && !form.empresa_id) {
+    const rolFinal = (isSuperadmin && form.es_global) ? 'superadmin' : (form.rol === 'superadmin' ? 'admin' : form.rol);
+    if (rolFinal !== 'superadmin' && isMultiClient && !form.empresa_id) {
       setError('Debes seleccionar a qué Empresa Cliente pertenecerá este usuario.');
       return;
     }
@@ -313,7 +320,7 @@ export default function UsersPage() {
             Controla qué rol cumple cada usuario (Superadmin, Gerente u Operador) y a qué empresa está vinculado.
           </p>
         </div>
-        {isSuperadmin && (
+        {isMultiClient && (
           <button
             onClick={openCreate}
             className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2.5 rounded-xl font-semibold transition-all shadow-sm cursor-pointer"
@@ -374,7 +381,7 @@ export default function UsersPage() {
           />
         </div>
 
-        {isSuperadmin && (
+        {isMultiClient && (
           <div>
             <select
               value={filterEmpresa}
@@ -382,10 +389,10 @@ export default function UsersPage() {
               className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
             >
               <option value="all">🏢 Todas las Empresas y Cuentas</option>
-              <option value="central">👑 Copai Central (Superadmins Globales)</option>
+              {isSuperadmin && <option value="central">👑 Copai Central (Superadmins Globales)</option>}
               {empresas.map(emp => (
                 <option key={emp.id} value={emp.id}>
-                  Flota: {emp.nombre} ({emp.slug}.industriascopai.com)
+                  Flota: {emp.nombre}
                 </option>
               ))}
             </select>
@@ -406,7 +413,7 @@ export default function UsersPage() {
         </div>
       </div>
 
-      {!isSuperadmin && (
+      {!isMultiClient && (
         <div className="p-3.5 bg-indigo-50/80 border border-indigo-100 text-indigo-900 rounded-xl text-xs flex items-center gap-2.5 shadow-sm">
           <Shield size={18} className="text-indigo-600 flex-shrink-0" />
           <span>
@@ -426,7 +433,7 @@ export default function UsersPage() {
                 <th className="text-left px-4 py-3 font-semibold text-slate-600">Empresa Asignada & Portal</th>
                 <th className="text-left px-4 py-3 font-semibold text-slate-600">Rol y Permisos</th>
                 <th className="text-left px-4 py-3 font-semibold text-slate-600">Estado</th>
-                {isSuperadmin && (
+                {isMultiClient && (
                   <th className="text-right px-4 py-3 font-semibold text-slate-600">Acciones</th>
                 )}
               </tr>
@@ -434,14 +441,14 @@ export default function UsersPage() {
             <tbody className="divide-y divide-slate-100">
               {loading ? (
                 <tr>
-                  <td colSpan={isSuperadmin ? "6" : "5"} className="text-center py-12 text-slate-400">
+                  <td colSpan={isMultiClient ? "6" : "5"} className="text-center py-12 text-slate-400">
                     <RefreshCw size={28} className="mx-auto mb-2 animate-spin text-indigo-500" />
                     <p>Cargando directorio de usuarios...</p>
                   </td>
                 </tr>
               ) : filteredUsuarios.length === 0 ? (
                 <tr>
-                  <td colSpan={isSuperadmin ? "6" : "5"} className="text-center py-12 text-slate-400">
+                  <td colSpan={isMultiClient ? "6" : "5"} className="text-center py-12 text-slate-400">
                     <User size={40} className="mx-auto mb-3 opacity-30" />
                     <p className="font-medium">No se encontraron usuarios con este filtro</p>
                   </td>
@@ -530,7 +537,7 @@ export default function UsersPage() {
                       )}
                     </td>
 
-                    {isSuperadmin && (
+                    {isMultiClient && (
                       <td className="px-4 py-3.5 text-right">
                         <div className="flex items-center justify-end gap-1">
                           <button
@@ -661,7 +668,7 @@ export default function UsersPage() {
               {/* Selector de Empresa y Rol para cuentas de Empresa Cliente */}
               {!form.es_global && (
                 <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
-                  {isSuperadmin && (
+                  {isMultiClient && (
                     <div>
                       <label className="block text-xs font-bold text-slate-700 mb-1">
                         Empresa Asignada *

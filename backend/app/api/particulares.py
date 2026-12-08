@@ -5,7 +5,7 @@ import uuid
 import re
 import unicodedata
 
-from app.api.deps import get_db, get_current_user, require_role
+from app.api.deps import get_db, get_current_user, require_role, can_manage_empresa
 from app.api.empresas import calcular_fecha_vencimiento_inicial, calcular_info_suscripcion
 from app.db import models, schemas
 from app.core.security import get_password_hash
@@ -28,17 +28,29 @@ def _limpiar_email_baja(email: str) -> str:
 def _limpiar_placa_baja(placa: str) -> str:
     return re.sub(r'-B\d+$', '', placa or '')
 
-def _gps_id_for_particular(db: Session, payload) -> int | None:
+def _gps_id_for_particular(db: Session, payload, current_user: models.Usuario) -> int | None:
     if payload.dispositivo_id is not None:
+        if current_user.rol == 'distribuidor':
+            dev = db.query(models.Dispositivo).filter(models.Dispositivo.id == payload.dispositivo_id).first()
+            if not dev or dev.distribuidor_id != current_user.distribuidor_id:
+                raise HTTPException(403, "Este dispositivo GPS no pertenece a tu stock de distribuidor.")
         return payload.dispositivo_id
     if not payload.imei:
         return None
     imei = payload.imei.strip()
     if not re.fullmatch(r"[0-9]{15}", imei):
         raise HTTPException(400, "El IMEI debe tener exactamente 15 dígitos.")
-    existing = db.query(models.Dispositivo.id).filter_by(imei=imei).first()
+    existing = db.query(models.Dispositivo).filter_by(imei=imei).first()
     if existing:
+        if current_user.rol == 'distribuidor' and existing.distribuidor_id != current_user.distribuidor_id:
+            raise HTTPException(403, "Este IMEI no pertenece a tu stock de distribuidor.")
         return existing.id
+
+    if current_user.rol == 'distribuidor':
+        raise HTTPException(
+            403,
+            "No puedes registrar IMEIs nuevos directamente. Selecciona un GPS de tu stock asignado o solicita equipos a Industrias CopAI."
+        )
 
     modelo = (payload.modelo_gps or "").strip().upper()
     if not modelo:
@@ -53,17 +65,28 @@ def _gps_id_for_particular(db: Session, payload) -> int | None:
 def list_clientes_particulares(
     inactivos: bool = False,
     db: Session = Depends(get_db),
-    current_user: models.Usuario = Depends(get_current_user)
+    current_user: models.Usuario = Depends(get_current_user),
+    scope: Optional[str] = None,
+    distribuidor_id: Optional[int] = None,
 ):
-    """Lista clientes particulares activos (o los dados de baja si inactivos=true, solo superadmin)"""
-    if inactivos and current_user.rol != 'superadmin':
-        raise HTTPException(status_code=403, detail="Solo el Superadmin puede ver clientes dados de baja.")
+    """Lista clientes particulares activos (o los dados de baja si inactivos=true, solo superadmin/distribuidor)"""
+    if inactivos and current_user.rol not in ('superadmin', 'distribuidor'):
+        raise HTTPException(status_code=403, detail="Solo el Superadmin o Distribuidor puede ver clientes dados de baja.")
 
     query = db.query(models.Empresa).filter(models.Empresa.tipo == 'particular')
     
-    if current_user.rol != 'superadmin':
+    if current_user.rol == 'distribuidor':
+        query = query.filter(models.Empresa.distribuidor_id == current_user.distribuidor_id)
+    elif current_user.rol != 'superadmin':
         # Un cliente particular solo puede ver su propia cuenta
         query = query.filter(models.Empresa.id == current_user.empresa_id)
+    else:
+        if scope == 'copai':
+            query = query.filter(models.Empresa.distribuidor_id.is_(None))
+        elif scope == 'distribuidores':
+            query = query.filter(models.Empresa.distribuidor_id.isnot(None))
+        if distribuidor_id is not None:
+            query = query.filter(models.Empresa.distribuidor_id == distribuidor_id)
 
     particulares = query.order_by(models.Empresa.id.desc()).all()
     resultado = []
@@ -139,6 +162,8 @@ def list_clientes_particulares(
 
         resultado.append({
             "id": p.id,
+            "distribuidor_id": p.distribuidor_id,
+            "distribuidor_nombre": p.distribuidor.nombre if getattr(p, "distribuidor", None) else None,
             "nombre": p.nombre,
             "documento": p.documento,
             "telefono": p.telefono,
@@ -173,9 +198,11 @@ def add_vehiculo_particular(
     particular_id: int,
     payload: schemas.ParticularVehiculoCreate,
     db: Session = Depends(get_db),
-    current_user: models.Usuario = Depends(require_role(['superadmin']))
+    current_user: models.Usuario = Depends(require_role(['superadmin', 'distribuidor']))
 ):
     """Agrega un vehículo adicional (2do, 3er, 5to carro) a la cuenta de un mismo Cliente Particular."""
+    if not can_manage_empresa(db, current_user, particular_id):
+        raise HTTPException(status_code=403, detail="No tienes permisos sobre este cliente particular.")
     emp = db.query(models.Empresa).filter(
         models.Empresa.id == particular_id,
         models.Empresa.tipo == 'particular'
@@ -190,7 +217,7 @@ def add_vehiculo_particular(
             detail=f"La placa {placa_clean} ya se encuentra registrada en el sistema."
         )
 
-    device_id = _gps_id_for_particular(db, payload)
+    device_id = _gps_id_for_particular(db, payload, current_user)
 
     tipo_v = payload.tipo_vehiculo or 'sedan'
     if tipo_v not in ['minivan', 'bus', 'camioneta', 'sedan', 'otro']:
@@ -211,7 +238,8 @@ def add_vehiculo_particular(
     )
     db.add(nuevo_veh)
 
-    owners = set_vehicle_device(db, nuevo_veh, device_id)
+    enforce_dist = current_user.distribuidor_id if current_user.rol == 'distribuidor' else None
+    owners = set_vehicle_device(db, nuevo_veh, device_id, enforce_distribuidor_id=enforce_dist)
 
     db.commit()
     db.refresh(nuevo_veh)
@@ -232,9 +260,11 @@ def update_vehiculo_particular(
     vehiculo_id: int,
     payload: schemas.ParticularVehiculoUpdate,
     db: Session = Depends(get_db),
-    current_user: models.Usuario = Depends(require_role(['superadmin']))
+    current_user: models.Usuario = Depends(require_role(['superadmin', 'distribuidor']))
 ):
-    """Permite al Superadmin editar los datos de un vehículo particular y cambiar/corregir su GPS o IMEI."""
+    """Permite al Superadmin o Distribuidor editar los datos de un vehículo particular y cambiar/corregir su GPS."""
+    if not can_manage_empresa(db, current_user, particular_id):
+        raise HTTPException(status_code=403, detail="No tienes permisos sobre este cliente particular.")
     emp = db.query(models.Empresa).filter(
         models.Empresa.id == particular_id,
         models.Empresa.tipo == 'particular'
@@ -274,10 +304,11 @@ def update_vehiculo_particular(
             veh.tipo = tipo_v
 
     owners = None
+    enforce_dist = current_user.distribuidor_id if current_user.rol == 'distribuidor' else None
     if payload.desvincular_gps:
         owners = set_vehicle_device(db, veh, None)
     elif payload.dispositivo_id is not None or payload.imei:
-        owners = set_vehicle_device(db, veh, _gps_id_for_particular(db, payload))
+        owners = set_vehicle_device(db, veh, _gps_id_for_particular(db, payload, current_user), enforce_distribuidor_id=enforce_dist)
 
     db.commit()
     db.refresh(veh)
@@ -298,9 +329,11 @@ def add_usuario_particular(
     payload: schemas.ParticularUsuarioCreate,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
-    current_user: models.Usuario = Depends(require_role(['superadmin']))
+    current_user: models.Usuario = Depends(require_role(['superadmin', 'distribuidor']))
 ):
     """Agrega un usuario adicional/familiar (hasta un máximo de 3 usuarios en total) a la cuenta de un Cliente Particular."""
+    if not can_manage_empresa(db, current_user, particular_id):
+        raise HTTPException(status_code=403, detail="No tienes permisos sobre este cliente particular.")
     emp = db.query(models.Empresa).filter(
         models.Empresa.id == particular_id,
         models.Empresa.tipo == 'particular'
@@ -380,9 +413,11 @@ def delete_usuario_particular(
     particular_id: int,
     usuario_id: int,
     db: Session = Depends(get_db),
-    current_user: models.Usuario = Depends(require_role(['superadmin']))
+    current_user: models.Usuario = Depends(require_role(['superadmin', 'distribuidor']))
 ):
     """Elimina un usuario adicional (2do o 3er usuario) de la cuenta de un Cliente Particular, protegiendo al Titular."""
+    if not can_manage_empresa(db, current_user, particular_id):
+        raise HTTPException(status_code=403, detail="No tienes permisos sobre este cliente particular.")
     emp = db.query(models.Empresa).filter(
         models.Empresa.id == particular_id,
         models.Empresa.tipo == 'particular'
@@ -429,9 +464,9 @@ def create_cliente_particular(
     payload: schemas.ClienteParticularCreate,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
-    current_user: models.Usuario = Depends(require_role(['superadmin']))
+    current_user: models.Usuario = Depends(require_role(['superadmin', 'distribuidor']))
 ):
-    """Permite al Superadmin dar de alta a un Cliente Particular en 1 solo paso"""
+    """Permite al Superadmin o Distribuidor dar de alta a un Cliente Particular en 1 solo paso"""
     # 1. Validar que el email no esté registrado
     email_clean = payload.email.strip().lower()
     if db.query(models.Usuario).filter(models.Usuario.email == email_clean).first():
@@ -448,7 +483,7 @@ def create_cliente_particular(
             detail=f"La placa {placa_clean} ya se encuentra registrada en el sistema."
         )
 
-    device_id = _gps_id_for_particular(db, payload)
+    device_id = _gps_id_for_particular(db, payload, current_user)
 
     # 4. Crear Cuenta Particular (en tabla empresas con tipo='particular')
     base_slug = f"part-{slugify(placa_clean)}"
@@ -457,6 +492,7 @@ def create_cliente_particular(
     fecha_venc_inicial = calcular_fecha_vencimiento_inicial(plan_inicial, payload.fecha_vencimiento)
     
     empresa_part = models.Empresa(
+        distribuidor_id=current_user.distribuidor_id if current_user.rol == 'distribuidor' else None,
         nombre=payload.nombre.strip(),
         slug=slug,
         tipo="particular",
@@ -503,7 +539,8 @@ def create_cliente_particular(
     )
     db.add(vehiculo_part)
     
-    owners = set_vehicle_device(db, vehiculo_part, device_id)
+    enforce_dist = current_user.distribuidor_id if current_user.rol == 'distribuidor' else None
+    owners = set_vehicle_device(db, vehiculo_part, device_id, enforce_distribuidor_id=enforce_dist)
 
     db.commit()
     db.refresh(empresa_part)
@@ -549,9 +586,11 @@ def create_cliente_particular(
 def delete_cliente_particular(
     particular_id: int,
     db: Session = Depends(get_db),
-    current_user: models.Usuario = Depends(require_role(['superadmin']))
+    current_user: models.Usuario = Depends(require_role(['superadmin', 'distribuidor']))
 ):
     """Desactiva un cliente particular y libera el GPS para reutilización"""
+    if not can_manage_empresa(db, current_user, particular_id):
+        raise HTTPException(status_code=403, detail="No tienes permisos sobre este cliente particular.")
     emp = db.query(models.Empresa).filter(models.Empresa.id == particular_id, models.Empresa.tipo == 'particular').first()
     if not emp:
         raise HTTPException(status_code=404, detail="Cliente particular no encontrado.")
@@ -602,10 +641,12 @@ def delete_cliente_particular(
 def reactivar_cliente_particular(
     particular_id: int,
     db: Session = Depends(get_db),
-    current_user: models.Usuario = Depends(require_role(['superadmin']))
+    current_user: models.Usuario = Depends(require_role(['superadmin', 'distribuidor']))
 ):
     """Reactiva un cliente particular dado de baja, restaurando su correo y placa originales.
     El GPS no se reasigna automáticamente (se vincula luego desde Vinculación o Dispositivos)."""
+    if not can_manage_empresa(db, current_user, particular_id):
+        raise HTTPException(status_code=403, detail="No tienes permisos sobre este cliente particular.")
     emp = db.query(models.Empresa).filter(
         models.Empresa.id == particular_id,
         models.Empresa.tipo == 'particular',

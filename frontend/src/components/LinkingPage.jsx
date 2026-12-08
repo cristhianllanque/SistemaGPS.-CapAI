@@ -22,7 +22,7 @@ export default function LinkingPage() {
 
   const token = localStorage.getItem('token');
   const usuario = JSON.parse(localStorage.getItem('usuario') || '{}') || {};
-  const isSuperAdmin = usuario?.rol === 'superadmin';
+  const isSuperAdmin = usuario?.rol === 'superadmin' || usuario?.rol === 'distribuidor';
   const headers = { Authorization: `Bearer ${token}` };
 
   const fetchData = async (silent = false) => {

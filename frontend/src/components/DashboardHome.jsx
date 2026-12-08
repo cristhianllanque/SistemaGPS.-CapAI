@@ -22,6 +22,8 @@ export default function DashboardHome() {
   const token = localStorage.getItem('token');
   const usuario = JSON.parse(localStorage.getItem('usuario') || '{}') || {};
   const isSuperAdmin = usuario?.rol === 'superadmin';
+  const isDistribuidor = usuario?.rol === 'distribuidor';
+  const isMultiClientOwner = isSuperAdmin || isDistribuidor;
   const isOperador = usuario?.rol === 'operador';
   const rawEmpresa = localStorage.getItem('empresa');
   const empresa = (rawEmpresa && rawEmpresa !== 'null' && rawEmpresa !== 'undefined')
@@ -58,13 +60,15 @@ export default function DashboardHome() {
 
   const fetchEmpresasList = React.useCallback(() => {
     const activeTok = localStorage.getItem('token') || token;
-    if (isSuperAdmin && activeTok) {
+    if (isMultiClientOwner && activeTok) {
       const headers = { Authorization: `Bearer ${activeTok}` };
       axios.get(`${API}/api/empresas/`, { headers, timeout: 8000 }).then(res => setEmpresas(res.data)).catch(console.error);
       axios.get(`${API}/api/particulares/`, { headers, timeout: 8000 }).then(res => setParticulares(res.data)).catch(console.error);
-      axios.get(`${API}/api/dispositivos/`, { headers, timeout: 8000 }).then(res => setDispositivosSim(res.data || [])).catch(console.error);
+      if (isSuperAdmin) {
+        axios.get(`${API}/api/dispositivos/`, { headers, timeout: 8000 }).then(res => setDispositivosSim(res.data || [])).catch(console.error);
+      }
     }
-  }, [isSuperAdmin, token]);
+  }, [isMultiClientOwner, isSuperAdmin, token]);
 
   const fetchStats = React.useCallback(async (silent = false) => {
     const activeTok = localStorage.getItem('token') || token;
@@ -75,7 +79,7 @@ export default function DashboardHome() {
     try {
       if (!silent && !isParticular) setLoading(true);
       const params = {};
-      if (isSuperAdmin && selectedEmpresa) {
+      if (isMultiClientOwner && selectedEmpresa) {
         params.empresa_id = selectedEmpresa;
       }
       const headers = { Authorization: `Bearer ${activeTok}` };
@@ -394,23 +398,23 @@ export default function DashboardHome() {
   // VISTA GENERAL: SUPERADMIN, GERENTE DE FLOTA Y OPERADOR DE DESPACHO
   // ============================================================================
   const cards = [
-    ...(isSuperAdmin && !selectedEmpresa ? [{
-      title: 'Empresas',
+    ...(isMultiClientOwner && !selectedEmpresa ? [{
+      title: isDistribuidor ? 'Mis Empresas' : 'Empresas',
       value: empresas.length,
       icon: Building2,
       color: '#4F46E5',
       bg: 'bg-indigo-50',
-      sub: `${empresas.filter(e => e.activo !== false).length} activas`,
+      sub: `${empresas.filter(e => e.activo !== false).length} activas · ${particulares.length} part.`,
       path: '/empresas'
     }] : []),
     ...(!isOperador ? [{
-      title: 'Equipos GPS',
+      title: isDistribuidor ? 'Mi Stock GPS' : 'Equipos GPS',
       value: stats?.total_dispositivos || 0,
       icon: Radio,
       color: '#3B82F6',
       bg: 'bg-blue-50',
       sub: `${stats?.dispositivos_disponibles || 0} libres · ${stats?.dispositivos_asignados || 0} en uso`,
-      path: isSuperAdmin ? '/dispositivos' : '/vehiculos'
+      path: isMultiClientOwner ? '/dispositivos' : '/vehiculos'
     }] : []),
     {
       title: 'Vehículos',
@@ -450,11 +454,12 @@ export default function DashboardHome() {
         { title: 'Mi Flota', desc: 'Placas y conductores', icon: Truck, color: '#4F46E5', path: '/vehiculos' },
       ]
     : [
-        ...(isSuperAdmin ? [{ title: 'Empresas', desc: 'Branding y cuentas', icon: Building2, color: '#4F46E5', path: '/empresas' }] : []),
-        ...(isSuperAdmin ? [{ title: 'Equipos GPS', desc: 'Inventario Teltonika', icon: Radio, color: '#2563EB', path: '/dispositivos' }] : []),
+        ...(isSuperAdmin ? [{ title: 'Distribuidores', desc: 'Socios SaaS y stock', icon: Building2, color: '#0EA5E9', path: '/distribuidores' }] : []),
+        ...(isMultiClientOwner ? [{ title: isDistribuidor ? 'Mis Clientes' : 'Empresas', desc: isDistribuidor ? 'Particulares y flotas' : 'Branding y cuentas', icon: isDistribuidor ? Car : Building2, color: '#4F46E5', path: isDistribuidor ? '/particulares' : '/empresas' }] : []),
+        ...(isMultiClientOwner ? [{ title: isDistribuidor ? 'Mi Stock GPS' : 'Equipos GPS', desc: isDistribuidor ? 'Equipos asignados' : 'Inventario Teltonika', icon: Radio, color: '#2563EB', path: '/dispositivos' }] : []),
         { title: 'Mi Flota', desc: 'Unidades y telemetría', icon: Truck, color: '#10B981', path: '/vehiculos' },
         { title: 'Mapa Vivo', desc: 'Rastreo en tiempo real', icon: Map, color: primaryColor, path: '/monitoreo' },
-        ...(!isSuperAdmin ? [
+        ...(!isMultiClientOwner ? [
           { title: 'Recorridos', desc: 'Viajes y paradas', icon: Route, color: '#0284C7', path: '/historial-rutas' },
           { title: 'Conductores', desc: 'Choferes y operadores', icon: UserCheck, color: '#D97706', path: '/conductores' },
         ] : [])
@@ -463,7 +468,7 @@ export default function DashboardHome() {
   return (
     <div className="p-3.5 md:p-6 max-w-7xl mx-auto space-y-3.5 md:space-y-5 select-none">
       {/* Cabecera Ejecutiva Compacta */}
-      {!isSuperAdmin ? (
+      {!isMultiClientOwner ? (
         <div
           className="rounded-2xl px-4 py-3.5 md:px-5 md:py-4 text-white shadow-md flex items-center justify-between gap-3"
           style={{ background: `linear-gradient(135deg, #0f172a 0%, ${primaryColor} 170%)` }}
@@ -492,20 +497,26 @@ export default function DashboardHome() {
       ) : (
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5">
           <div>
-            <h1 className="text-lg md:text-2xl font-bold text-slate-800">Centro de Control COPAI</h1>
+            <h1 className="text-lg md:text-2xl font-bold text-slate-800">
+              {isDistribuidor ? `Panel Distribuidor · ${empresa?.nombre || 'Mi Cuenta'}` : 'Centro de Control COPAI'}
+            </h1>
             <p className="text-xs md:text-sm text-slate-500">
-              {selectedEmpresa ? 'Vista filtrada por empresa' : 'Gestión global de flotas y telemetría'}
+              {selectedEmpresa
+                ? 'Vista filtrada por empresa'
+                : isDistribuidor
+                ? 'Gestión independiente de tu stock GPS, clientes particulares y flotas'
+                : 'Gestión global de flotas y telemetría'}
             </p>
           </div>
           <div className="w-full sm:w-auto flex items-center gap-2 bg-white px-3 py-2 rounded-xl border border-slate-200 shadow-xs">
             <Building2 size={16} className="text-indigo-600 flex-shrink-0" />
-            <span className="text-xs font-semibold text-slate-500 flex-shrink-0">Empresa:</span>
+            <span className="text-xs font-semibold text-slate-500 flex-shrink-0">Cliente:</span>
             <select
               value={selectedEmpresa}
               onChange={(e) => setSelectedEmpresa(e.target.value)}
               className="w-full sm:w-auto bg-transparent text-xs md:text-sm font-semibold text-slate-800 focus:outline-none cursor-pointer"
             >
-              <option value="">Todas las Empresas (Global)</option>
+              <option value="">{isDistribuidor ? 'Todos mis Clientes' : 'Todas las Empresas (Global)'}</option>
               {empresas.map(emp => (
                 <option key={emp.id} value={emp.id}>{emp.nombre}</option>
               ))}
@@ -515,7 +526,7 @@ export default function DashboardHome() {
       )}
 
       {/* KPIs Compactos Horizontales y Clicables (2x2 en móvil, 4/5 en escritorio) */}
-      <div className={`grid grid-cols-2 ${isSuperAdmin && !selectedEmpresa ? 'xl:grid-cols-5' : 'xl:grid-cols-4'} gap-2.5 md:gap-3.5`}>
+      <div className={`grid grid-cols-2 ${isMultiClientOwner && !selectedEmpresa ? 'xl:grid-cols-5' : 'xl:grid-cols-4'} gap-2.5 md:gap-3.5`}>
         {cards.map((card, i) => (
           <button
             key={i}
@@ -542,8 +553,8 @@ export default function DashboardHome() {
         ))}
       </div>
 
-      {/* Superadmin: Panel de Suscripciones por Vencer / Renovaciones */}
-      {isSuperAdmin && !selectedEmpresa && (() => {
+      {/* Superadmin / Distribuidor: Panel de Suscripciones por Vencer / Renovaciones */}
+      {isMultiClientOwner && !selectedEmpresa && (() => {
         const todasCuentas = [
           ...empresas.map(e => ({ ...e, _categoria: 'Empresa Flota' })),
           ...particulares.map(p => ({ ...p, _categoria: 'Particular' }))
@@ -562,7 +573,8 @@ export default function DashboardHome() {
           const rawPhone = String(item.telefono || '').replace(/\D/g, '');
           const phone = rawPhone.length === 9 ? `51${rawPhone}` : rawPhone;
           const fechaTxt = item.fecha_vencimiento ? formatearFechaLatam(item.fecha_vencimiento) : 'próximamente';
-          const msg = `Hola ${item.nombre}, te saludamos de *Industrias CopAI*. Te recordamos que la suscripción de tu servicio de rastreo satelital GPS (${obtenerEtiquetaPlan(item.plan_servicio)}) vence el *${fechaTxt}*. Quedamos atentos para ayudarte con tu renovación.`;
+          const senderBrand = isDistribuidor ? (empresa?.nombre || 'tu proveedor GPS') : 'Industrias CopAI';
+          const msg = `Hola ${item.nombre}, te saludamos de *${senderBrand}*. Te recordamos que la suscripción de tu servicio de rastreo satelital GPS (${obtenerEtiquetaPlan(item.plan_servicio)}) vence el *${fechaTxt}*. Quedamos atentos para ayudarte con tu renovación.`;
           const url = phone
             ? `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`
             : `https://wa.me/?text=${encodeURIComponent(msg)}`;
@@ -807,8 +819,8 @@ export default function DashboardHome() {
         );
       })()}
 
-      {/* Superadmin Directory of Companies */}
-      {isSuperAdmin && !selectedEmpresa && (
+      {/* Superadmin / Distribuidor Directory of Companies */}
+      {isMultiClientOwner && !selectedEmpresa && (
         <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4 md:p-6">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-2">

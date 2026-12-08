@@ -104,12 +104,14 @@ export default function DevicesPage() {
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState({ ...emptyForm });
   const [filterEstado, setFilterEstado] = useState('');
+  const [scopeFilter, setScopeFilter] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const token = localStorage.getItem('token');
   const usuarioInfo = JSON.parse(localStorage.getItem('usuario') || '{}');
   const isSuperAdmin = usuarioInfo.rol === 'superadmin';
+  const isDistribuidor = usuarioInfo.rol === 'distribuidor';
   const headers = { Authorization: `Bearer ${token}` };
 
   const fetchData = async () => {
@@ -117,6 +119,7 @@ export default function DevicesPage() {
       const params = {};
       if (filterEstado) params.estado = filterEstado;
       if (searchTerm) params.search = searchTerm;
+      if (isSuperAdmin && scopeFilter) params.scope = scopeFilter;
       const requests = [axios.get(`${API}/api/dispositivos/`, { headers, params })];
       if (isSuperAdmin) {
         requests.push(axios.get(`${API}/api/empresas/`, { headers }));
@@ -131,14 +134,14 @@ export default function DevicesPage() {
     }
   };
 
-  useEffect(() => { fetchData(); }, [filterEstado, searchTerm]);
+  useEffect(() => { fetchData(); }, [filterEstado, searchTerm, scopeFilter]);
 
   useEffect(() => {
     const timer = setInterval(() => {
       fetchData();
     }, 10000);
     return () => clearInterval(timer);
-  }, [filterEstado, searchTerm]);
+  }, [filterEstado, searchTerm, scopeFilter]);
 
   useLiveSync(['dispositivos', 'vehiculos', 'empresas', 'particulares'], () => {
     fetchData();
@@ -292,6 +295,28 @@ export default function DevicesPage() {
   };
 
   const handleSave = async () => {
+    if (isDistribuidor) {
+      setSaving(true);
+      setError('');
+      try {
+        await axios.put(
+          `${API}/api/dispositivos/${editingId}`,
+          {
+            tiene_boton_panico: Boolean(form.tiene_boton_panico),
+            tiene_corte_motor: Boolean(form.tiene_corte_motor),
+            notas: form.notas || null,
+          },
+          { headers }
+        );
+        setShowModal(false);
+        fetchData();
+      } catch (err) {
+        setError(err.response?.data?.detail || 'Error al actualizar opciones del dispositivo');
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
     if (!form.imei || !form.numero_serie) {
       setError('IMEI y Número de Serie son obligatorios');
       return;
@@ -352,16 +377,45 @@ export default function DevicesPage() {
         <div>
           <h1 className="text-2xl font-bold text-slate-800 flex items-center gap-2">
             <Radio size={24} className="text-blue-600" />
-            Dispositivos Teltonika
+            {isDistribuidor ? 'Mi Stock GPS Asignado' : 'Dispositivos Teltonika'}
           </h1>
-          <p className="text-slate-500 text-sm mt-1">Inventario de dispositivos GPS (FMC130, FMC920, FMC150, FMC650)</p>
+          <p className="text-slate-500 text-sm mt-1">
+            {isDistribuidor
+              ? 'Equipos GPS asignados a tu cuenta de distribuidor por Industrias CopAI. Puedes vincularlos a tus clientes y configurar accesorios.'
+              : 'Inventario de dispositivos GPS (FMC130, FMC920, FMC150, FMC650)'}
+          </p>
         </div>
-        <button onClick={openCreate}
-          className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-lg font-medium transition-colors shadow-sm"
-        >
-          <Plus size={18} /> Registrar Dispositivo
-        </button>
+        {isSuperAdmin && (
+          <button onClick={openCreate}
+            className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-lg font-medium transition-colors shadow-sm cursor-pointer"
+          >
+            <Plus size={18} /> Registrar Dispositivo
+          </button>
+        )}
       </div>
+
+      {isSuperAdmin && (
+        <div className="flex items-center gap-2 mb-4 flex-wrap">
+          {[
+            { value: '', label: 'Todo el Inventario' },
+            { value: 'copai', label: 'Almacén / Clientes CopAI' },
+            { value: 'distribuidores', label: 'En Distribuidores SaaS' },
+          ].map((tab) => (
+            <button
+              key={tab.value}
+              type="button"
+              onClick={() => setScopeFilter(tab.value)}
+              className={`px-3 py-1.5 text-xs font-bold rounded-lg border transition-colors cursor-pointer ${
+                scopeFilter === tab.value
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Filters */}
       <div className="flex flex-col sm:flex-row gap-3 mb-5">
@@ -422,9 +476,16 @@ export default function DevicesPage() {
                   <td className="px-4 py-3 font-mono text-xs text-slate-600">{d.numero_serie}</td>
                   {isSuperAdmin && (
                     <td className="px-4 py-3 text-slate-700 font-medium">
-                      <span className="bg-slate-100 text-slate-700 text-xs px-2.5 py-0.5 rounded font-mono">
-                        {d.empresa_nombre || 'En Stock Copai'}
-                      </span>
+                      <div className="flex flex-col gap-1 items-start">
+                        <span className="bg-slate-100 text-slate-700 text-xs px-2.5 py-0.5 rounded font-mono">
+                          {d.empresa_nombre || (d.distribuidor_nombre ? 'Stock Distribuidor' : 'En Stock Copai')}
+                        </span>
+                        {d.distribuidor_nombre && (
+                          <span className="bg-sky-50 text-sky-700 border border-sky-200 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                            Socio: {d.distribuidor_nombre}
+                          </span>
+                        )}
+                      </div>
                     </td>
                   )}
                   <td className="px-4 py-3 text-slate-700">{d.modelo}</td>
@@ -485,10 +546,10 @@ export default function DevicesPage() {
                   </td>
                   <td className="px-4 py-3 text-right">
                     <div className="flex items-center justify-end gap-1">
-                      <button onClick={() => openEdit(d)} className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded transition-colors" title="Editar">
+                      <button onClick={() => openEdit(d)} className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded transition-colors" title={isDistribuidor ? 'Configurar accesorios (Pánico / Corte de motor)' : 'Editar'}>
                         <Edit2 size={15} />
                       </button>
-                      {d.estado !== 'asignado' && d.estado !== 'instalado' && !d.vehiculo_placa && (
+                      {isSuperAdmin && d.estado !== 'asignado' && d.estado !== 'instalado' && !d.vehiculo_placa && (
                         <button onClick={() => handleDelete(d.id)} className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded transition-colors" title="Dar de baja">
                           <Trash2 size={15} />
                         </button>
@@ -536,7 +597,16 @@ export default function DevicesPage() {
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-4">
+              {isDistribuidor && (
+                <div className="p-3 bg-sky-50 border border-sky-200 rounded-xl text-xs text-sky-900">
+                  <strong>Equipo {form.modelo} · IMEI {form.imei}</strong>
+                  <p className="mt-0.5 text-sky-700">
+                    Como Socio Distribuidor puedes activar o desactivar el Botón de Pánico, el Relé de Corte de Motor (DOUT1) y tus notas técnicas.
+                  </p>
+                </div>
+              )}
+
+              <div className={`grid grid-cols-2 gap-4 ${isDistribuidor ? 'opacity-60 pointer-events-none' : ''}`}>
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">IMEI * (15 dígitos)</label>
                   <input type="text" maxLength="15" pattern="\d{15}" required value={form.imei} onChange={(e) => setForm({ ...form, imei: e.target.value.replace(/\D/g,'') })}
@@ -551,7 +621,16 @@ export default function DevicesPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              {isDistribuidor && (
+                <div className="p-3 bg-sky-50 border border-sky-200 rounded-xl text-xs text-sky-900">
+                  <strong>Equipo {form.modelo} · IMEI {form.imei}</strong>
+                  <p className="mt-0.5 text-sky-700">
+                    Como Socio Distribuidor puedes activar o desactivar el Botón de Pánico, el Relé de Corte de Motor (DOUT1) y tus notas técnicas.
+                  </p>
+                </div>
+              )}
+
+              <div className={`grid grid-cols-2 gap-4 ${isDistribuidor ? 'opacity-60 pointer-events-none' : ''}`}>
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">Modelo Teltonika</label>
                   <select value={form.modelo} onChange={(e) => setForm({ ...form, modelo: e.target.value })}
@@ -727,7 +806,16 @@ export default function DevicesPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              {isDistribuidor && (
+                <div className="p-3 bg-sky-50 border border-sky-200 rounded-xl text-xs text-sky-900">
+                  <strong>Equipo {form.modelo} · IMEI {form.imei}</strong>
+                  <p className="mt-0.5 text-sky-700">
+                    Como Socio Distribuidor puedes activar o desactivar el Botón de Pánico, el Relé de Corte de Motor (DOUT1) y tus notas técnicas.
+                  </p>
+                </div>
+              )}
+
+              <div className={`grid grid-cols-2 gap-4 ${isDistribuidor ? 'opacity-60 pointer-events-none' : ''}`}>
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">Fecha de Compra</label>
                   <input type="date" value={form.fecha_compra} onChange={(e) => setForm({ ...form, fecha_compra: e.target.value })}

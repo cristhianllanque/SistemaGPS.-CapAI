@@ -23,7 +23,7 @@ export default function DriversPage() {
 
   const token = localStorage.getItem('token');
   const usuario = JSON.parse(localStorage.getItem('usuario') || '{}') || {};
-  const isSuperAdmin = usuario?.rol === 'superadmin';
+  const isSuperAdmin = usuario?.rol === 'superadmin' || usuario?.rol === 'distribuidor';
   const headers = { Authorization: `Bearer ${token}` };
 
   const fetchEmpresas = async () => {

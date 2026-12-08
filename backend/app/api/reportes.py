@@ -10,7 +10,7 @@ from reportlab.lib.pagesizes import letter
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
 from reportlab.lib.styles import getSampleStyleSheet
 
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_db, get_current_user, get_allowed_empresa_ids
 from app.db import models
 from app.api.vehiculos import haversine, parse_filter_to_naive_utc
 
@@ -48,8 +48,17 @@ def get_reporte_consolidado(
         | vehicle.lecturas.any(and_(*valid_positions))
         | vehicle.alertas.any(models.AlertaPanico.fecha_hora.between(inicio, fin)),
     )
-    if current_user.rol != 'superadmin':
-        veh_query = veh_query.filter(models.Vehiculo.empresa_id == current_user.empresa_id)
+    allowed_ids = get_allowed_empresa_ids(db, current_user)
+    if allowed_ids is not None:
+        if not allowed_ids:
+            veh_query = veh_query.filter(models.Vehiculo.id == -1)
+        elif empresa_id is not None:
+            if empresa_id not in allowed_ids:
+                veh_query = veh_query.filter(models.Vehiculo.id == -1)
+            else:
+                veh_query = veh_query.filter(models.Vehiculo.empresa_id == empresa_id)
+        else:
+            veh_query = veh_query.filter(models.Vehiculo.empresa_id.in_(allowed_ids))
     elif empresa_id:
         veh_query = veh_query.filter(models.Vehiculo.empresa_id == empresa_id)
 
@@ -154,7 +163,10 @@ def get_reporte_consolidado(
         elements = []
 
         elements.append(Paragraph("Reporte Consolidado de Flota", styles['Title']))
-        empresa_nombre = current_user.empresa.nombre if current_user.empresa else ("Todas las Empresas (Copai)" if not empresa_id else f"Empresa #{empresa_id}")
+        if current_user.rol == 'distribuidor' and current_user.distribuidor:
+            empresa_nombre = current_user.distribuidor.nombre if not empresa_id else f"{current_user.distribuidor.nombre} (Cliente #{empresa_id})"
+        else:
+            empresa_nombre = current_user.empresa.nombre if current_user.empresa else ("Todas las Empresas (Copai)" if not empresa_id else f"Empresa #{empresa_id}")
         elements.append(Paragraph(f"Empresa: {empresa_nombre}", styles['Normal']))
         inicio_pe = inicio - timedelta(hours=5)
         fin_pe = fin - timedelta(hours=5)
