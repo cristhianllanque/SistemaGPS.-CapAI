@@ -102,7 +102,7 @@ export default function LinkingPage() {
   };
 
   return (
-    <div className="p-6 max-w-7xl mx-auto">
+    <div className="p-4 sm:p-6 w-full">
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-slate-800 flex items-center gap-2">
           <Link2 size={24} className="text-pink-600" /> Vinculación de Flota

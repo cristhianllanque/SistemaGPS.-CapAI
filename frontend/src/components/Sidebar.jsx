@@ -6,7 +6,8 @@ import { useVehicleAddresses } from '../utils/reverseGeocode';
 
 export default function Sidebar({
   vehiculos, loading = false, onRefresh, color, selectedVehicleId, onSelectVehicle, limiteVelocidad = 90,
-  showEmpresaFilter = false, empresas = [], empresaFilter = 'all', onEmpresaFilterChange,
+  showEmpresaFilter = false, isOnlySuperAdmin = false, empresas = [], distribuidores = [],
+  empresaFilter = 'all', onEmpresaFilterChange,
   filterCounts = {}, hasParticulares = false,
   collapsed = false, onToggleCollapse,
   isMobileApp = false, routeTargetVehicleId = null, onStartRouteToVehicle, onStopRoute
@@ -74,30 +75,101 @@ export default function Sidebar({
         </div>
 
         {showEmpresaFilter && (
-          <div className="relative mt-2">
-            <Building2 size={15} className="absolute left-3 top-2.5 text-slate-400 pointer-events-none" />
-            <select
-              id="monitoring-empresa-filter"
-              value={empresaFilter}
-              onChange={(e) => onEmpresaFilterChange && onEmpresaFilterChange(e.target.value)}
-              className="w-full appearance-none pl-9 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm font-medium text-slate-700 cursor-pointer focus:outline-none focus:ring-2 focus:border-transparent transition-all hover:bg-slate-100"
-              style={{ '--tw-ring-color': color }}
-            >
-              <option value="all">Todas las flotas ({filterCounts.all ?? 0})</option>
-              {hasParticulares && (
-                <option value="particulares">Vehículos particulares ({filterCounts.particulares ?? 0})</option>
-              )}
-              {empresas.length > 0 && (
-                <optgroup label="Empresas">
-                  {empresas.map(emp => (
-                    <option key={emp.id} value={String(emp.id)}>
-                      {emp.nombre} ({filterCounts[String(emp.id)] ?? 0})
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-            </select>
-            <ChevronDown size={15} className="absolute right-3 top-2.5 text-slate-400 pointer-events-none" />
+          <div className="mt-2.5 space-y-2">
+            {/* Pestañas rápidas de organización para Superadmin: Todos | CopAI | Socios */}
+            {isOnlySuperAdmin && (
+              <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl">
+                {[
+                  {
+                    id: 'all',
+                    label: `Todos (${filterCounts.all ?? 0})`,
+                    active: empresaFilter === 'all',
+                  },
+                  {
+                    id: 'copai',
+                    label: `CopAI (${filterCounts.copai ?? 0})`,
+                    active:
+                      empresaFilter === 'copai' ||
+                      empresaFilter === 'particulares' ||
+                      (empresaFilter !== 'all' &&
+                        empresaFilter !== 'socios' &&
+                        !String(empresaFilter).startsWith('dist:') &&
+                        !empresas.find((e) => String(e.id) === String(empresaFilter))?.distribuidor_id),
+                  },
+                  {
+                    id: 'socios',
+                    label: `Socios (${filterCounts.socios ?? 0})`,
+                    active:
+                      empresaFilter === 'socios' ||
+                      String(empresaFilter).startsWith('dist:') ||
+                      Boolean(empresas.find((e) => String(e.id) === String(empresaFilter))?.distribuidor_id),
+                  },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => onEmpresaFilterChange && onEmpresaFilterChange(tab.id)}
+                    className={`py-1.5 px-1.5 rounded-lg text-[11px] font-extrabold transition-all cursor-pointer truncate ${
+                      tab.active
+                        ? 'bg-slate-900 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="relative">
+              <Building2 size={15} className="absolute left-3 top-2.5 text-slate-400 pointer-events-none" />
+              <select
+                id="monitoring-empresa-filter"
+                value={empresaFilter}
+                onChange={(e) => onEmpresaFilterChange && onEmpresaFilterChange(e.target.value)}
+                className="w-full appearance-none pl-9 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs sm:text-sm font-semibold text-slate-700 cursor-pointer focus:outline-none focus:ring-2 focus:border-transparent transition-all hover:bg-slate-100"
+                style={{ '--tw-ring-color': color }}
+              >
+                <option value="all">🌐 Todas las flotas ({filterCounts.all ?? 0})</option>
+                {isOnlySuperAdmin && (
+                  <>
+                    <option value="copai">🏢 Directos CopAI ({filterCounts.copai ?? 0})</option>
+                    <option value="socios">🤝 Todos los Distribuidores ({filterCounts.socios ?? 0})</option>
+                  </>
+                )}
+                {hasParticulares && (
+                  <option value="particulares">
+                    🚗 {isOnlySuperAdmin ? 'Particulares CopAI' : 'Mis Particulares'} ({filterCounts.particulares ?? 0})
+                  </option>
+                )}
+
+                {(() => {
+                  const copaiEmps = isOnlySuperAdmin
+                    ? empresas.filter((e) => !e.distribuidor_id)
+                    : empresas;
+                  return copaiEmps.length > 0 ? (
+                    <optgroup label={isOnlySuperAdmin ? 'Empresas Directas CopAI' : 'Mis Empresas'}>
+                      {copaiEmps.map((emp) => (
+                        <option key={emp.id} value={String(emp.id)}>
+                          {emp.nombre} ({filterCounts[String(emp.id)] ?? 0})
+                        </option>
+                      ))}
+                    </optgroup>
+                  ) : null;
+                })()}
+
+                {isOnlySuperAdmin && distribuidores.length > 0 && (
+                  <optgroup label="Distribuidores SaaS (Socios)">
+                    {distribuidores.map((dist) => (
+                      <option key={`dist-${dist.id}`} value={`dist:${dist.id}`}>
+                        🤝 {dist.nombre} ({filterCounts[`dist:${dist.id}`] ?? 0} veh · {dist.total_dispositivos} GPS)
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+              <ChevronDown size={15} className="absolute right-3 top-2.5 text-slate-400 pointer-events-none" />
+            </div>
           </div>
         )}
       </div>

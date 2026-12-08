@@ -348,7 +348,7 @@ export default function VehiclesPage() {
   );
 
   return (
-    <div className="p-3.5 sm:p-6 max-w-7xl mx-auto">
+    <div className="p-3.5 sm:p-6 w-full">
       {/* Cabecera Principal + Conmutador de Vista (En móvil oculta textos descriptivos de relleno para experiencia App) */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3">
         <div className="hidden md:block">

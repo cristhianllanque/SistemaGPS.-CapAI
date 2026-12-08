@@ -131,7 +131,7 @@ export default function DashboardHome() {
 
   if (loading) {
     return (
-      <div className="p-3.5 md:p-6 max-w-7xl mx-auto space-y-4 animate-pulse">
+      <div className="p-3.5 md:p-6 w-full space-y-4 animate-pulse">
         <div className="h-24 rounded-2xl bg-slate-200/80" />
         <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
           {[1, 2, 3, 4].map((n) => (
@@ -488,7 +488,7 @@ export default function DashboardHome() {
       ];
 
   return (
-    <div className="p-3.5 md:p-6 max-w-7xl mx-auto space-y-3.5 md:space-y-5 select-none">
+    <div className="p-3.5 md:p-6 w-full space-y-3.5 md:space-y-5 select-none">
       {/* Cabecera Ejecutiva Compacta */}
       {!isMultiClientOwner ? (
         <div

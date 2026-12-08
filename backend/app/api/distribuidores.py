@@ -86,6 +86,132 @@ def obtener_distribuidor(
     return _serialize_distribuidor(db, dist)
 
 
+@router.get("/{distribuidor_id}/detalle")
+def obtener_detalle_distribuidor(
+    distribuidor_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.Usuario = Depends(require_role(["superadmin"])),
+):
+    """Vista integral para Superadmin: empresas, clientes particulares, vehículos y stock GPS de un Distribuidor."""
+    from datetime import datetime
+    from app.services.tcp_listener import LATEST_LIVE_TELEMETRY
+
+    dist = db.query(models.Distribuidor).filter(models.Distribuidor.id == distribuidor_id).first()
+    if not dist:
+        raise HTTPException(status_code=404, detail="Distribuidor no encontrado")
+
+    dist_out = _serialize_distribuidor(db, dist)
+
+    emp_rows = (
+        db.query(models.Empresa)
+        .filter(models.Empresa.distribuidor_id == dist.id)
+        .order_by(models.Empresa.id.desc())
+        .all()
+    )
+    emp_ids = [e.id for e in emp_rows]
+    emp_by_id = {e.id: e for e in emp_rows}
+
+    veh_rows = (
+        db.query(models.Vehiculo)
+        .filter(models.Vehiculo.empresa_id.in_(emp_ids), models.Vehiculo.activo == True)
+        .order_by(models.Vehiculo.id.desc())
+        .all()
+        if emp_ids
+        else []
+    )
+
+    veh_count_by_emp = {}
+    for v in veh_rows:
+        veh_count_by_emp[v.empresa_id] = veh_count_by_emp.get(v.empresa_id, 0) + 1
+
+    empresas_list = []
+    particulares_list = []
+    for e in emp_rows:
+        sub = calcular_info_suscripcion(e)
+        item = {
+            "id": e.id,
+            "nombre": e.nombre,
+            "tipo": e.tipo or "flota",
+            "documento": e.documento,
+            "telefono": e.telefono,
+            "activo": e.activo,
+            "plan_servicio": sub["plan_servicio"],
+            "fecha_vencimiento": sub["fecha_vencimiento"],
+            "estado_suscripcion": sub["estado_suscripcion"],
+            "total_vehiculos": veh_count_by_emp.get(e.id, 0),
+        }
+        if (e.tipo or "flota") == "particular":
+            particulares_list.append(item)
+        else:
+            empresas_list.append(item)
+
+    now_utc = datetime.utcnow()
+    vehiculos_list = []
+    for v in veh_rows:
+        emp = emp_by_id.get(v.empresa_id)
+        dev = v.dispositivo
+        live = LATEST_LIVE_TELEMETRY.get((v.id, v.dispositivo_id)) if v.dispositivo_id else None
+        online = False
+        velocidad = 0
+        ignicion = False
+        ultima_ts = None
+        if live and live.get("timestamp_dt"):
+            ultima_ts = live["timestamp_dt"]
+            online = abs((now_utc - ultima_ts).total_seconds()) <= 900
+            velocidad = int(live.get("velocidad") or 0) if online else 0
+            ignicion = bool(live.get("ignicion")) if online else False
+        elif dev and dev.ultima_conexion:
+            ultima_ts = dev.ultima_conexion
+            online = abs((now_utc - ultima_ts).total_seconds()) <= 900
+
+        vehiculos_list.append({
+            "id": v.id,
+            "placa": v.placa,
+            "marca": v.marca,
+            "modelo": v.modelo,
+            "color": v.color,
+            "tipo": v.tipo,
+            "empresa_id": v.empresa_id,
+            "empresa_nombre": emp.nombre if emp else "—",
+            "empresa_tipo": (emp.tipo or "flota") if emp else "flota",
+            "motor_cortado": bool(v.motor_cortado),
+            "imei": dev.imei if dev else None,
+            "modelo_gps": dev.modelo if dev else None,
+            "online": online,
+            "velocidad": velocidad,
+            "ignicion": ignicion,
+            "ultima_lectura_at": (ultima_ts.isoformat() + "Z") if ultima_ts else None,
+        })
+
+    dev_rows = (
+        db.query(models.Dispositivo)
+        .filter(models.Dispositivo.distribuidor_id == dist.id, models.Dispositivo.activo == True)
+        .order_by(models.Dispositivo.id.desc())
+        .all()
+    )
+    dispositivos_list = []
+    for d in dev_rows:
+        dispositivos_list.append({
+            "id": d.id,
+            "imei": d.imei,
+            "modelo": d.modelo,
+            "estado": d.estado,
+            "vehiculo_placa": d.vehiculo.placa if d.vehiculo else None,
+            "empresa_nombre": d.empresa.nombre if d.empresa else (d.vehiculo.empresa.nombre if (d.vehiculo and d.vehiculo.empresa) else None),
+            "tiene_boton_panico": bool(d.tiene_boton_panico),
+            "tiene_corte_motor": bool(d.tiene_corte_motor),
+            "ultima_conexion": (d.ultima_conexion.isoformat() + "Z") if d.ultima_conexion else None,
+        })
+
+    return {
+        "distribuidor": dist_out.model_dump(),
+        "empresas": empresas_list,
+        "particulares": particulares_list,
+        "vehiculos": vehiculos_list,
+        "dispositivos": dispositivos_list,
+    }
+
+
 @router.post("/", response_model=schemas.DistribuidorOut, status_code=201)
 def crear_distribuidor(
     payload: schemas.DistribuidorCreate,

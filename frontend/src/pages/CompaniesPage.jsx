@@ -444,7 +444,7 @@ export default function CompaniesPage() {
   );
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
+    <div className="p-4 sm:p-6 w-full space-y-6">
       {/* Barra Flotante Superior de Confirmación (100% visible en móvil y escritorio) */}
       {successToast && (
         <div className="fixed top-16 md:top-5 left-1/2 -translate-x-1/2 z-[10000] bg-emerald-600 text-white px-4 py-2.5 rounded-2xl shadow-2xl border border-emerald-400/50 flex items-center gap-2.5 max-w-[92vw] animate-in fade-in duration-200 pointer-events-none">

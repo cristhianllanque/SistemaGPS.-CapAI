@@ -56,9 +56,11 @@ export default function MonitoringPage() {
   const isSuperAdmin = usuario?.rol === 'superadmin' || isDistribuidor;
   const canEditSpeedLimit = usuario?.rol === 'superadmin' || isDistribuidor || usuario?.rol === 'admin';
 
-  // Filtro de flota (solo Superadmin): 'all' | 'particulares' | '<empresa_id>'
+  // Filtro de flota (Superadmin y Distribuidor): 'all' | 'copai' | 'socios' | 'particulares' | 'dist:<id>' | '<empresa_id>'
+  const isOnlySuperAdmin = usuario?.rol === 'superadmin';
   const [empresaFilter, setEmpresaFilter] = useState('all');
   const [empresasList, setEmpresasList] = useState([]);
+  const [distribuidoresList, setDistribuidoresList] = useState([]);
   const [particularIds, setParticularIds] = useState([]);
   const [allEmpresasMap, setAllEmpresasMap] = useState({});
 
@@ -277,10 +279,15 @@ export default function MonitoringPage() {
     },
   });
 
-  // Check URL search parameters (e.g., ?vehiculo=12 or ?vehiculo=12&ruta=1)
+  // Check URL search parameters (e.g., ?vehiculo=12, ?vehiculo=12&ruta=1, or ?distribuidor=3)
   useEffect(() => {
     const urlVehiculoId = searchParams.get('vehiculo');
     const urlRuta = searchParams.get('ruta');
+    const urlDistId = searchParams.get('distribuidor');
+    if (urlDistId && isOnlySuperAdmin) {
+      setEmpresaFilter(`dist:${urlDistId}`);
+      setIsFleetCollapsed(false);
+    }
     if (urlVehiculoId) {
       const parsedId = parseInt(urlVehiculoId, 10);
       if (!isNaN(parsedId)) {
@@ -325,13 +332,37 @@ export default function MonitoringPage() {
     }
 
     try {
-      const [empRes, partRes] = await Promise.all([
+      const reqs = [
         axios.get(`${API}/api/empresas/`, { headers }).catch(() => ({ data: [] })),
         axios.get(`${API}/api/empresas/`, { headers, params: { tipo: 'particular' } }).catch(() => ({ data: [] })),
-      ]);
+      ];
+      if (isOnlySuperAdmin) {
+        reqs.push(axios.get(`${API}/api/distribuidores/`, { headers }).catch(() => ({ data: [] })));
+      }
+      const [empRes, partRes, distRes] = await Promise.all(reqs);
       const empArr = empRes.data || [];
       const partArr = partRes.data || [];
-      setEmpresasList(empArr.map((e) => ({ id: e.id, nombre: e.nombre, limite_velocidad: e.limite_velocidad })));
+      const distArr = distRes?.data || [];
+      setEmpresasList(
+        empArr.map((e) => ({
+          id: e.id,
+          nombre: e.nombre,
+          limite_velocidad: e.limite_velocidad,
+          distribuidor_id: e.distribuidor_id ?? null,
+          distribuidor_nombre: e.distribuidor_nombre || null,
+        }))
+      );
+      if (isOnlySuperAdmin) {
+        setDistribuidoresList(
+          distArr.map((d) => ({
+            id: d.id,
+            nombre: d.nombre,
+            color_primario: d.color_primario,
+            total_vehiculos: d.total_vehiculos || 0,
+            total_dispositivos: d.total_dispositivos || 0,
+          }))
+        );
+      }
       setParticularIds(partArr.map((p) => Number(p.id)));
       const nextMap = {};
       [...empArr, ...partArr].forEach((item) => {
@@ -340,13 +371,15 @@ export default function MonitoringPage() {
           nombre: item.nombre,
           tipo: item.tipo || 'empresa',
           limite_velocidad: item.limite_velocidad || 90,
+          distribuidor_id: item.distribuidor_id ?? null,
+          distribuidor_nombre: item.distribuidor_nombre || null,
         };
       });
       setAllEmpresasMap(nextMap);
     } catch (err) {
       console.error('Error cargando catálogo de empresas:', err);
     }
-  }, [isSuperAdmin, empresa?.id, token]);
+  }, [isSuperAdmin, isOnlySuperAdmin, empresa?.id, token]);
 
   const loadPendingAlerts = useCallback(async (focusEmergency = false) => {
     try {
@@ -379,18 +412,39 @@ export default function MonitoringPage() {
 
   const vehiculosFiltrados = useMemo(() => {
     if (!isSuperAdmin || empresaFilter === 'all') return vehiculos;
-    if (empresaFilter === 'particulares') {
-      return vehiculos.filter(v => particularIds.includes(Number(v.empresa_id)));
+    if (empresaFilter === 'copai') {
+      return vehiculos.filter((v) => !allEmpresasMap[Number(v.empresa_id)]?.distribuidor_id);
     }
-    return vehiculos.filter(v => Number(v.empresa_id) === Number(empresaFilter));
-  }, [vehiculos, empresaFilter, particularIds, isSuperAdmin]);
+    if (empresaFilter === 'socios') {
+      return vehiculos.filter((v) => Boolean(allEmpresasMap[Number(v.empresa_id)]?.distribuidor_id));
+    }
+    if (String(empresaFilter).startsWith('dist:')) {
+      const targetDistId = Number(String(empresaFilter).slice(5));
+      return vehiculos.filter((v) => Number(allEmpresasMap[Number(v.empresa_id)]?.distribuidor_id) === targetDistId);
+    }
+    if (empresaFilter === 'particulares') {
+      return vehiculos.filter((v) => {
+        const meta = allEmpresasMap[Number(v.empresa_id)];
+        const isPart = particularIds.includes(Number(v.empresa_id));
+        if (!isPart) return false;
+        return isOnlySuperAdmin ? !meta?.distribuidor_id : true;
+      });
+    }
+    return vehiculos.filter((v) => Number(v.empresa_id) === Number(empresaFilter));
+  }, [vehiculos, empresaFilter, particularIds, allEmpresasMap, isSuperAdmin, isOnlySuperAdmin]);
 
   // Empresa efectiva para mostrar/ajustar el límite de velocidad sin mezclar empresas en Superadmin
   const effectiveSpeedEmpresaId = useMemo(() => {
     if (!isSuperAdmin) {
       return Number(empresa?.id || 1);
     }
-    if (empresaFilter !== 'all' && empresaFilter !== 'particulares') {
+    if (
+      empresaFilter !== 'all' &&
+      empresaFilter !== 'copai' &&
+      empresaFilter !== 'socios' &&
+      empresaFilter !== 'particulares' &&
+      !String(empresaFilter).startsWith('dist:')
+    ) {
       return Number(empresaFilter);
     }
     if (selectedVehicleId) {
@@ -543,14 +597,25 @@ export default function MonitoringPage() {
   }, [vehiculosFiltrados, vehiculos, emergencyVehicleId]);
 
   const filterCounts = useMemo(() => {
-    const counts = { all: vehiculos.length, particulares: 0 };
-    vehiculos.forEach(v => {
-      const key = String(v.empresa_id);
+    const counts = { all: vehiculos.length, copai: 0, socios: 0, particulares: 0 };
+    vehiculos.forEach((v) => {
+      const eid = Number(v.empresa_id);
+      const key = String(eid);
+      const meta = allEmpresasMap[eid];
+      const distId = meta?.distribuidor_id ? Number(meta.distribuidor_id) : null;
       counts[key] = (counts[key] || 0) + 1;
-      if (particularIds.includes(Number(v.empresa_id))) counts.particulares += 1;
+      if (distId) {
+        counts.socios += 1;
+        counts[`dist:${distId}`] = (counts[`dist:${distId}`] || 0) + 1;
+      } else {
+        counts.copai += 1;
+      }
+      if (particularIds.includes(eid) && (!isOnlySuperAdmin || !distId)) {
+        counts.particulares += 1;
+      }
     });
     return counts;
-  }, [vehiculos, particularIds]);
+  }, [vehiculos, particularIds, allEmpresasMap, isOnlySuperAdmin]);
 
   useEffect(() => {
     if (lastJsonMessage) {
@@ -920,7 +985,9 @@ export default function MonitoringPage() {
         onSelectVehicle={(id) => setSelectedVehicleId(id)}
         limiteVelocidad={limiteVelocidad}
         showEmpresaFilter={isSuperAdmin}
+        isOnlySuperAdmin={isOnlySuperAdmin}
         empresas={empresasList}
+        distribuidores={distribuidoresList}
         empresaFilter={empresaFilter}
         onEmpresaFilterChange={setEmpresaFilter}
         filterCounts={filterCounts}

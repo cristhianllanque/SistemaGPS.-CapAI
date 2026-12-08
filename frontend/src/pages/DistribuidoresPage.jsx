@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import {
   Store, Plus, Radio, Building2, Car, Truck, CheckCircle2, XCircle,
   PauseCircle, PlayCircle, Upload, Search, KeyRound, Mail, Phone,
-  ShieldCheck, Calendar, Edit2, X, Copy, Check, ArrowRightLeft, Trash2, Zap
+  ShieldCheck, Calendar, Edit2, X, Copy, Check, ArrowRightLeft, Trash2, Zap, Eye, MapPin
 } from 'lucide-react';
 import { API_BASE_URL as API, getAssetUrl } from '../config';
 
@@ -12,6 +13,7 @@ const COLOR_PRESETS = [
 ];
 
 export default function DistribuidoresPage() {
+  const navigate = useNavigate();
   const token = localStorage.getItem('token');
   const usuario = JSON.parse(localStorage.getItem('usuario') || '{}') || {};
   const isSuperAdmin = usuario?.rol === 'superadmin';
@@ -52,6 +54,12 @@ export default function DistribuidoresPage() {
   const [stockLoading, setStockLoading] = useState(false);
   const [stockSearch, setStockSearch] = useState('');
   const [assigning, setAssigning] = useState(false);
+
+  // Modal de Ver Detalle (Ojo Superadmin: vehículos, clientes y stock GPS del distribuidor)
+  const [detailModalDist, setDetailModalDist] = useState(null);
+  const [detailData, setDetailData] = useState(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailTab, setDetailTab] = useState('vehiculos');
 
   const authHeaders = { headers: { Authorization: `Bearer ${token}` } };
 
@@ -227,6 +235,21 @@ export default function DistribuidoresPage() {
     }
   };
 
+  const openDetailModal = async (dist, initialTab = 'vehiculos') => {
+    setDetailModalDist(dist);
+    setDetailTab(initialTab);
+    setDetailData(null);
+    setDetailLoading(true);
+    try {
+      const { data } = await axios.get(`${API}/api/distribuidores/${dist.id}/detalle`, authHeaders);
+      setDetailData(data);
+    } catch (err) {
+      showToast(err?.response?.data?.detail || 'No se pudo cargar el detalle del distribuidor', 'err');
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
   const openStockModal = async (dist) => {
     setStockModalDist(dist);
     setSelectedDeviceIds([]);
@@ -315,7 +338,7 @@ export default function DistribuidoresPage() {
   });
 
   return (
-    <div className="p-4 md:p-6 max-w-7xl mx-auto space-y-5">
+    <div className="p-4 md:p-6 w-full space-y-5">
       {/* Cabecera */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
@@ -510,25 +533,41 @@ export default function DistribuidoresPage() {
                     </button>
                   </div>
 
-                  {/* Mini KPIs del distribuidor */}
+                  {/* Mini KPIs del distribuidor (clicables para abrir el detalle en esa pestaña) */}
                   <div className="grid grid-cols-4 gap-2 text-center">
-                    <div className="bg-sky-50/70 border border-sky-100 rounded-xl p-2">
+                    <button
+                      type="button"
+                      onClick={() => openDetailModal(dist, 'dispositivos')}
+                      className="bg-sky-50/70 hover:bg-sky-100/70 border border-sky-100 rounded-xl p-2 transition-colors cursor-pointer"
+                    >
                       <p className="text-base font-black text-sky-700 leading-none">{dist.total_dispositivos || 0}</p>
                       <p className="text-[10px] font-bold text-slate-500 mt-1">Stock GPS</p>
                       <p className="text-[9px] text-sky-600 font-semibold">{dist.dispositivos_disponibles || 0} libres</p>
-                    </div>
-                    <div className="bg-indigo-50/70 border border-indigo-100 rounded-xl p-2">
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openDetailModal(dist, 'clientes')}
+                      className="bg-indigo-50/70 hover:bg-indigo-100/70 border border-indigo-100 rounded-xl p-2 transition-colors cursor-pointer"
+                    >
                       <p className="text-base font-black text-indigo-700 leading-none">{dist.total_empresas || 0}</p>
                       <p className="text-[10px] font-bold text-slate-500 mt-1">Empresas</p>
-                    </div>
-                    <div className="bg-teal-50/70 border border-teal-100 rounded-xl p-2">
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openDetailModal(dist, 'clientes')}
+                      className="bg-teal-50/70 hover:bg-teal-100/70 border border-teal-100 rounded-xl p-2 transition-colors cursor-pointer"
+                    >
                       <p className="text-base font-black text-teal-700 leading-none">{dist.total_particulares || 0}</p>
                       <p className="text-[10px] font-bold text-slate-500 mt-1">Particulares</p>
-                    </div>
-                    <div className="bg-emerald-50/70 border border-emerald-100 rounded-xl p-2">
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openDetailModal(dist, 'vehiculos')}
+                      className="bg-emerald-50/70 hover:bg-emerald-100/70 border border-emerald-100 rounded-xl p-2 transition-colors cursor-pointer"
+                    >
                       <p className="text-base font-black text-emerald-700 leading-none">{dist.total_vehiculos || 0}</p>
                       <p className="text-[10px] font-bold text-slate-500 mt-1">Vehículos</p>
-                    </div>
+                    </button>
                   </div>
 
                   {/* Licencia & acciones */}
@@ -542,6 +581,15 @@ export default function DistribuidoresPage() {
                     </div>
 
                     <div className="flex items-center gap-1.5 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => openDetailModal(dist, 'vehiculos')}
+                        className="px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                        title="Ver vehículos, clientes y GPS de este distribuidor"
+                      >
+                        <Eye size={13} />
+                        <span>Ver Detalle</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => openStockModal(dist)}
@@ -831,6 +879,214 @@ export default function DistribuidoresPage() {
               >
                 Entendido
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Ver Detalle Completo del Distribuidor (Superadmin Eye View) */}
+      {detailModalDist && (
+        <div
+          onClick={() => setDetailModalDist(null)}
+          className="fixed inset-0 z-[126] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[88vh] flex flex-col overflow-hidden"
+          >
+            {/* Cabecera */}
+            <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between gap-3 flex-shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-11 h-11 rounded-xl bg-white p-1 flex items-center justify-center overflow-hidden flex-shrink-0">
+                  {detailModalDist.logo_url ? (
+                    <img
+                      src={getAssetUrl(detailModalDist.logo_url)}
+                      alt={detailModalDist.nombre}
+                      className="w-full h-full object-contain"
+                    />
+                  ) : (
+                    <Store size={20} style={{ color: detailModalDist.color_primario || '#0F172A' }} />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-base font-black truncate">{detailModalDist.nombre}</h2>
+                  <p className="text-[11px] text-slate-400 truncate">
+                    Vista de supervisión Superadmin · {detailModalDist.usuario_principal_email || 'Socio SaaS'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 flex-shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const distId = detailModalDist.id;
+                    setDetailModalDist(null);
+                    navigate(`/monitoreo?distribuidor=${distId}`);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <MapPin size={13} />
+                  <span className="hidden sm:inline">Ver en Mapa</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDetailModalDist(null)}
+                  className="p-1.5 text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+
+            {/* Pestañas */}
+            <div className="px-5 pt-3 pb-2 border-b border-slate-200 bg-slate-50 flex items-center gap-2 flex-wrap flex-shrink-0">
+              {[
+                { key: 'vehiculos', label: `Vehículos (${detailData?.vehiculos?.length ?? detailModalDist.total_vehiculos ?? 0})`, icon: Truck },
+                { key: 'clientes', label: `Clientes (${(detailData?.empresas?.length ?? 0) + (detailData?.particulares?.length ?? 0) || ((detailModalDist.total_empresas || 0) + (detailModalDist.total_particulares || 0))})`, icon: Building2 },
+                { key: 'dispositivos', label: `Stock GPS (${detailData?.dispositivos?.length ?? detailModalDist.total_dispositivos ?? 0})`, icon: Radio },
+              ].map((t) => (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => setDetailTab(t.key)}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                    detailTab === t.key
+                      ? 'bg-slate-900 text-white shadow-xs'
+                      : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  <t.icon size={13} />
+                  <span>{t.label}</span>
+                </button>
+              ))}
+            </div>
+
+            {/* Contenido */}
+            <div className="p-5 overflow-y-auto flex-1">
+              {detailLoading ? (
+                <p className="text-center py-10 text-sm text-slate-400">Cargando información de {detailModalDist.nombre}...</p>
+              ) : !detailData ? (
+                <p className="text-center py-10 text-sm text-rose-500">No se pudo cargar el detalle.</p>
+              ) : detailTab === 'vehiculos' ? (
+                detailData.vehiculos.length === 0 ? (
+                  <div className="text-center py-10 text-slate-400 space-y-2">
+                    <Truck size={36} className="mx-auto opacity-30" />
+                    <p className="text-sm font-bold text-slate-600">Este distribuidor aún no tiene vehículos registrados</p>
+                    <p className="text-xs">Cuando {detailModalDist.nombre} cree sus clientes y vincule sus GPS, aparecerán aquí en tiempo real.</p>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {detailData.vehiculos.map((v) => (
+                      <div key={v.id} className="p-3.5 rounded-xl border border-slate-200 bg-white flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className={`w-2 h-2 rounded-full ${v.online ? 'bg-emerald-500 animate-pulse' : 'bg-slate-300'}`} />
+                            <span className="font-mono font-black text-slate-900 text-sm">{v.placa}</span>
+                            <span className="text-xs text-slate-500">{[v.marca, v.modelo, v.color].filter(Boolean).join(' · ') || v.tipo}</span>
+                            {v.motor_cortado && (
+                              <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-bold">Motor Bloqueado</span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 text-xs text-slate-500 mt-1 flex-wrap">
+                            <span className="font-semibold text-slate-700">Cliente: {v.empresa_nombre}</span>
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-bold uppercase">{v.empresa_tipo}</span>
+                            {v.imei && <span className="font-mono text-[11px] text-sky-700">IMEI: {v.imei} ({v.modelo_gps})</span>}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className={`px-2.5 py-1 rounded-lg text-xs font-bold ${v.online ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+                            {v.online ? (v.velocidad > 0 ? `${v.velocidad} km/h` : v.ignicion ? 'Motor ON' : 'En línea') : 'Sin señal'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDetailModalDist(null);
+                              navigate(`/monitoreo?vehiculo=${v.id}`);
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-indigo-600 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <MapPin size={12} />
+                            <span>Mapa</span>
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )
+              ) : detailTab === 'clientes' ? (
+                detailData.empresas.length === 0 && detailData.particulares.length === 0 ? (
+                  <div className="text-center py-10 text-slate-400 space-y-2">
+                    <Building2 size={36} className="mx-auto opacity-30" />
+                    <p className="text-sm font-bold text-slate-600">Aún no ha registrado empresas ni clientes particulares</p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {[...detailData.empresas, ...detailData.particulares].map((c) => (
+                      <div key={c.id} className="p-3.5 rounded-xl border border-slate-200 bg-white flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-slate-900 text-sm truncate">{c.nombre}</span>
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${c.tipo === 'particular' ? 'bg-teal-50 text-teal-700 border border-teal-200' : 'bg-indigo-50 text-indigo-700 border border-indigo-200'}`}>
+                              {c.tipo === 'particular' ? 'Particular' : 'Empresa'}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            {c.documento ? `Doc: ${c.documento} · ` : ''}
+                            {c.telefono ? `Tel: ${c.telefono} · ` : ''}
+                            <strong>{c.total_vehiculos}</strong> vehículo(s)
+                          </p>
+                        </div>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${c.activo ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>
+                          {c.activo ? 'Activo' : 'Pausa'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )
+              ) : detailData.dispositivos.length === 0 ? (
+                <div className="text-center py-10 text-slate-400 space-y-3">
+                  <Radio size={36} className="mx-auto opacity-30" />
+                  <p className="text-sm font-bold text-slate-600">Sin dispositivos GPS en stock</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const d = detailModalDist;
+                      setDetailModalDist(null);
+                      openStockModal(d);
+                    }}
+                    className="px-4 py-2 rounded-xl bg-sky-600 text-white text-xs font-bold cursor-pointer"
+                  >
+                    Asignar GPS Ahora
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {detailData.dispositivos.map((d) => (
+                    <div key={d.id} className="p-3 rounded-xl border border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div>
+                        <span className="font-mono font-bold text-slate-900">{d.imei}</span>
+                        <span className="text-slate-400 mx-1.5">·</span>
+                        <span className="font-semibold text-slate-700">{d.modelo}</span>
+                        {d.empresa_nombre && <span className="text-slate-500 ml-2">({d.empresa_nombre})</span>}
+                      </div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {d.tiene_boton_panico && <span className="px-2 py-0.5 rounded-full bg-red-50 text-red-700 text-[10px] font-bold">Pánico</span>}
+                        {d.tiene_corte_motor && <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">Corte Motor</span>}
+                        {d.vehiculo_placa ? (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                            En {d.vehiculo_placa}
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-bold">
+                            Disponible
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>
