@@ -420,14 +420,23 @@ export default function DashboardHome() {
   // VISTA GENERAL: SUPERADMIN, GERENTE DE FLOTA Y OPERADOR DE DESPACHO
   // ============================================================================
   const cards = [
-    ...(isMultiClientOwner && !selectedEmpresa ? [{
-      title: isDistribuidor ? 'Mis Empresas' : 'Empresas',
+    ...(isSuperAdmin && !selectedEmpresa ? [{
+      title: 'Empresas',
       value: empresas.length,
       icon: Building2,
       color: '#4F46E5',
       bg: 'bg-indigo-50',
       sub: `${empresas.filter(e => e.activo !== false).length} activas · ${particulares.length} part.`,
       path: '/empresas'
+    }] : []),
+    ...(isDistribuidor && !selectedEmpresa ? [{
+      title: 'Mis Clientes',
+      value: particulares.length,
+      icon: Car,
+      color: '#0D9488',
+      bg: 'bg-teal-50',
+      sub: `${particulares.filter(p => p.activo !== false).length} activos`,
+      path: '/particulares'
     }] : []),
     ...(!isOperador ? [{
       title: isDistribuidor ? 'Mi Stock GPS' : 'Equipos GPS',
@@ -445,9 +454,9 @@ export default function DashboardHome() {
       color: '#10B981',
       bg: 'bg-emerald-50',
       sub: `${stats?.vehiculos_activos || 0} activos · ${stats?.vehiculos_sin_dispositivo || 0} sin GPS`,
-      path: '/vehiculos'
+      path: isDistribuidor ? '/monitoreo' : '/vehiculos'
     },
-    {
+    ...(!isDistribuidor ? [{
       title: 'Conductores',
       value: stats?.total_conductores || 0,
       icon: Users,
@@ -455,7 +464,7 @@ export default function DashboardHome() {
       bg: 'bg-violet-50',
       sub: 'Registrados',
       path: '/conductores'
-    },
+    }] : []),
     {
       title: 'Alertas',
       value: stats?.alertas_pendientes || 0,
@@ -475,13 +484,20 @@ export default function DashboardHome() {
         { title: 'Alertas', desc: 'Pánico, sabotaje y velocidad', icon: AlertTriangle, color: '#EF4444', path: '/alertas' },
         { title: 'Mi Flota', desc: 'Placas y conductores', icon: Truck, color: '#4F46E5', path: '/vehiculos' },
       ]
+    : isDistribuidor
+    ? [
+        { title: 'Mis Clientes', desc: 'Autos y vinculación GPS', icon: Car, color: '#0D9488', path: '/particulares' },
+        { title: 'Mi Stock GPS', desc: 'Equipos asignados', icon: Radio, color: '#2563EB', path: '/dispositivos' },
+        { title: 'Mapa Vivo', desc: 'Rastreo en tiempo real', icon: Map, color: primaryColor, path: '/monitoreo' },
+        { title: 'Historial', desc: 'Rutas y paradas', icon: Route, color: '#0284C7', path: '/historial-rutas' },
+      ]
     : [
         ...(isSuperAdmin ? [{ title: 'Distribuidores', desc: 'Socios SaaS y stock', icon: Building2, color: '#0EA5E9', path: '/distribuidores' }] : []),
-        ...(isMultiClientOwner ? [{ title: isDistribuidor ? 'Mis Clientes' : 'Empresas', desc: isDistribuidor ? 'Particulares y flotas' : 'Branding y cuentas', icon: isDistribuidor ? Car : Building2, color: '#4F46E5', path: isDistribuidor ? '/particulares' : '/empresas' }] : []),
-        ...(isMultiClientOwner ? [{ title: isDistribuidor ? 'Mi Stock GPS' : 'Equipos GPS', desc: isDistribuidor ? 'Equipos asignados' : 'Inventario Teltonika', icon: Radio, color: '#2563EB', path: '/dispositivos' }] : []),
+        ...(isSuperAdmin ? [{ title: 'Empresas', desc: 'Branding y cuentas', icon: Building2, color: '#4F46E5', path: '/empresas' }] : []),
+        ...(isSuperAdmin ? [{ title: 'Equipos GPS', desc: 'Inventario Teltonika', icon: Radio, color: '#2563EB', path: '/dispositivos' }] : []),
         { title: 'Mi Flota', desc: 'Unidades y telemetría', icon: Truck, color: '#10B981', path: '/vehiculos' },
         { title: 'Mapa Vivo', desc: 'Rastreo en tiempo real', icon: Map, color: primaryColor, path: '/monitoreo' },
-        ...(!isMultiClientOwner ? [
+        ...(!isSuperAdmin ? [
           { title: 'Recorridos', desc: 'Viajes y paradas', icon: Route, color: '#0284C7', path: '/historial-rutas' },
           { title: 'Conductores', desc: 'Choferes y operadores', icon: UserCheck, color: '#D97706', path: '/conductores' },
         ] : [])
@@ -539,7 +555,7 @@ export default function DashboardHome() {
               className="w-full sm:w-auto bg-transparent text-xs md:text-sm font-semibold text-slate-800 focus:outline-none cursor-pointer"
             >
               <option value="">{isDistribuidor ? 'Todos mis Clientes' : 'Todas las Empresas (Global)'}</option>
-              {empresas.map(emp => (
+              {(isDistribuidor ? particulares : empresas).map(emp => (
                 <option key={emp.id} value={emp.id}>{emp.nombre}</option>
               ))}
             </select>
@@ -548,7 +564,7 @@ export default function DashboardHome() {
       )}
 
       {/* KPIs Compactos Horizontales y Clicables (2x2 en móvil, 4/5 en escritorio) */}
-      <div className={`grid grid-cols-2 ${isMultiClientOwner && !selectedEmpresa ? 'xl:grid-cols-5' : 'xl:grid-cols-4'} gap-2.5 md:gap-3.5`}>
+      <div className={`grid grid-cols-2 ${isSuperAdmin && !selectedEmpresa ? 'xl:grid-cols-5' : 'xl:grid-cols-4'} gap-2.5 md:gap-3.5`}>
         {cards.map((card, i) => (
           <button
             key={i}
@@ -841,8 +857,8 @@ export default function DashboardHome() {
         );
       })()}
 
-      {/* Superadmin / Distribuidor Directory of Companies */}
-      {isMultiClientOwner && !selectedEmpresa && (
+      {/* Superadmin Directory of Companies */}
+      {isSuperAdmin && !selectedEmpresa && (
         <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4 md:p-6">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-2">

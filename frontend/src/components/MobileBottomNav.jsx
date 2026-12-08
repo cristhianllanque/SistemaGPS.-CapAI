@@ -72,17 +72,14 @@ export default function MobileBottomNav({
       { to: '/dashboard', icon: LayoutDashboard, label: 'Mi Panel' },
     ];
     drawerTitle = `Panel ${empresa?.nombre || 'Distribuidor'}`;
-    drawerSubtitle = 'Administra tu stock GPS, clientes particulares y flotas';
+    drawerSubtitle = 'Administra tu stock GPS y tus clientes (1 a varios autos por cuenta)';
     drawerModules = [
+      { to: '/particulares', icon: Car, label: 'Mis Clientes', desc: 'Altas, autos y vinculación GPS', color: '#0D9488' },
       { to: '/dispositivos', icon: Radio, label: 'Mi Stock GPS', desc: 'Equipos asignados a mi cuenta', color: '#0EA5E9' },
-      { to: '/particulares', icon: Car, label: 'Particulares', desc: 'Mis clientes con auto propio', color: '#0D9488' },
-      { to: '/empresas', icon: Building2, label: 'Mis Empresas', desc: 'Flotas corporativas propias', color: '#4F46E5' },
-      { to: '/vinculacion', icon: Link2, label: 'Vinculación GPS', desc: 'Instalar GPS en vehículos', color: '#7C3AED' },
-      { to: '/vehiculos', icon: Truck, label: 'Vehículos', desc: 'Unidades de mis clientes', color: '#16A34A' },
-      { to: '/conductores', icon: Users, label: 'Conductores', desc: 'Choferes registrados', color: '#D97706' },
       { to: '/historial-rutas', icon: Route, label: 'Historial de Rutas', desc: 'Reproducción y paradas', color: '#0284C7' },
       { to: '/usuarios', icon: Shield, label: 'Usuarios y Accesos', desc: 'Accesos de mis clientes', color: '#E11D48' },
       { to: '/reportes', icon: Activity, label: 'Reportes', desc: 'Exportar Excel y PDF', color: '#475569' },
+      { to: '/dashboard', icon: LayoutDashboard, label: 'Mi Panel', desc: 'Resumen y vencimientos', color: '#6366F1' },
     ];
   } else if (rol === 'admin') {
     navItems = [

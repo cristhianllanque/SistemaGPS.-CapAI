@@ -18,14 +18,16 @@ export default function Reportes() {
   const token = localStorage.getItem('token');
   const usuario = JSON.parse(localStorage.getItem('usuario') || '{}') || {};
   const isSuperAdmin = usuario?.rol === 'superadmin' || usuario?.rol === 'distribuidor';
+  const isDistribuidor = usuario?.rol === 'distribuidor';
 
   useEffect(() => {
     if (isSuperAdmin) {
-      axios.get(`${API_URL}/api/empresas/`, { headers: { Authorization: `Bearer ${token}` } })
+      const params = isDistribuidor ? { tipo: 'particular' } : {};
+      axios.get(`${API_URL}/api/empresas/`, { headers: { Authorization: `Bearer ${token}` }, params })
         .then(res => setEmpresas(res.data))
         .catch(console.error);
     }
-  }, [isSuperAdmin]);
+  }, [isSuperAdmin, isDistribuidor]);
 
   const fetchPreview = async () => {
     setLoading(true);

@@ -897,25 +897,30 @@ export default function ParticularesPage() {
         </div>
       )}
 
-      {/* Modal: Nuevo Cliente Particular */}
+      {/* Modal: Nuevo Cliente Particular (Formato Horizontal 2 Columnas para Escritorio, Compacto y sin desbordarse) */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl max-w-xl w-full p-6 shadow-2xl border border-slate-100 my-8">
+        <div className="fixed inset-0 z-[130] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
+          <div className="bg-white rounded-2xl max-w-5xl w-full max-h-[92vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
             
-            {/* Header */}
-            <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+            {/* Header Fijo */}
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 flex-shrink-0 bg-white">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-teal-600 text-white flex items-center justify-center shadow-sm">
+                <div className="w-9 h-9 rounded-xl bg-teal-600 text-white flex items-center justify-center shadow-sm flex-shrink-0">
                   <Car className="w-5 h-5" />
                 </div>
                 <div>
-                  <h2 className="text-lg font-bold text-slate-800">Registrar Cliente Particular</h2>
-                  <p className="text-xs text-slate-500">Alta de propietario, auto y asignación de GPS en 1 solo paso</p>
+                  <h2 className="text-base sm:text-lg font-bold text-slate-800 leading-tight">
+                    {isDistribuidor ? 'Registrar Nuevo Cliente' : 'Registrar Cliente Particular'}
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Alta de propietario, primer vehículo (luego puedes agregar 2, 5 o más) y asignación de GPS en 1 paso
+                  </p>
                 </div>
               </div>
               <button 
+                type="button"
                 onClick={() => setShowCreateModal(false)}
-                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition-colors"
+                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -923,12 +928,12 @@ export default function ParticularesPage() {
 
             {/* Success State Screen */}
             {successData ? (
-              <div className="py-6 space-y-5 text-center">
+              <div className="p-6 overflow-y-auto flex-1 space-y-5 text-center max-w-lg mx-auto w-full">
                 <div className="w-16 h-16 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto shadow-inner">
                   <CheckCircle2 className="w-10 h-10" />
                 </div>
                 <div>
-                  <h3 className="text-xl font-bold text-slate-800">¡Cliente Particular Registrado!</h3>
+                  <h3 className="text-xl font-bold text-slate-800">¡Cliente Registrado!</h3>
                   <p className="text-sm text-slate-500 mt-1">El vehículo ya está listo para transmitir y el cliente tiene su cuenta activa.</p>
                 </div>
 
@@ -949,264 +954,286 @@ export default function ParticularesPage() {
                 </div>
 
                 <button
+                  type="button"
                   onClick={() => setShowCreateModal(false)}
-                  className="w-full py-2.5 bg-teal-600 hover:bg-teal-700 text-white font-semibold rounded-xl transition-all shadow-sm"
+                  className="w-full py-2.5 bg-teal-600 hover:bg-teal-700 text-white font-semibold rounded-xl transition-all shadow-sm cursor-pointer"
                 >
                   Aceptar y Volver al Listado
                 </button>
               </div>
             ) : (
-              /* Create Form */
-              <form onSubmit={handleCreateSubmit} className="space-y-5 mt-4">
-                {error && (
-                  <div className="p-3 bg-red-50 text-red-600 border border-red-200 text-xs rounded-xl flex items-center gap-2">
-                    <AlertTriangle className="w-4 h-4 flex-shrink-0" />
-                    <span>{error}</span>
-                  </div>
-                )}
+              /* Create Form en 2 Columnas Horizontales con Footer Fijo */
+              <form onSubmit={handleCreateSubmit} className="flex flex-col flex-1 min-h-0">
+                <div className="px-5 py-4 overflow-y-auto flex-1 space-y-4">
+                  {error && (
+                    <div className="p-3 bg-red-50 text-red-600 border border-red-200 text-xs rounded-xl flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+                      <span>{error}</span>
+                    </div>
+                  )}
 
-                {/* Section 1: Cliente / Propietario */}
-                <div>
-                  <h4 className="text-xs font-bold text-teal-700 uppercase tracking-wider flex items-center gap-1.5 mb-3">
-                    <User className="w-3.5 h-3.5" /> 1. Datos del Cliente / Propietario
-                  </h4>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="sm:col-span-2">
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Nombre Completo *</label>
-                      <input
-                        type="text"
-                        required
-                        value={form.nombre}
-                        onChange={(e) => setForm({ ...form, nombre: e.target.value })}
-                        placeholder="Ej: Juan Carlos Pérez Gómez"
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">DNI / RUC</label>
-                      <input
-                        type="text"
-                        value={form.documento}
-                        onChange={(e) => setForm({ ...form, documento: e.target.value })}
-                        placeholder="Ej: 74859612"
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Teléfono / WhatsApp</label>
-                      <input
-                        type="text"
-                        value={form.telefono}
-                        onChange={(e) => setForm({ ...form, telefono: e.target.value })}
-                        placeholder="Ej: 951234567"
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center justify-between">
-                        <span>Correo de Acceso *</span>
-                        {checkingEmail && (
-                          <span className="text-[10px] text-teal-600 flex items-center gap-1">
-                            <RefreshCw className="w-3 h-3 animate-spin" /> Verificando...
-                          </span>
-                        )}
-                      </label>
-                      <input
-                        type="email"
-                        required
-                        value={form.email}
-                        onChange={(e) => handleParticularEmailChange(e.target.value)}
-                        onBlur={() => verifyParticularEmail(form.email)}
-                        placeholder="juan.perez@gmail.com"
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Contraseña de Acceso *</label>
-                      <input
-                        type="password"
-                        required
-                        value={form.password}
-                        onChange={(e) => setForm({ ...form, password: e.target.value })}
-                        placeholder="••••••••"
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
-                      />
-                    </div>
-                    {form.email && emailCheck && (
-                      <div className="sm:col-span-2">
-                        {!emailCheck.puede_usar && (
-                          <div className="p-2.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800 space-y-1">
-                            <p className="font-bold flex items-center gap-1 text-red-700">
-                              <AlertCircle className="w-3.5 h-3.5" /> Correo ya vinculado
-                            </p>
-                            <p>{emailCheck.mensaje}</p>
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+                    {/* COLUMNA IZQUIERDA: 1. Datos del Cliente + 4. Suscripción */}
+                    <div className="space-y-4">
+                      <div className="p-4 rounded-2xl bg-slate-50/70 border border-slate-200/80">
+                        <h4 className="text-xs font-bold text-teal-700 uppercase tracking-wider flex items-center gap-1.5 mb-3">
+                          <User className="w-3.5 h-3.5" /> 1. Datos del Cliente / Propietario
+                        </h4>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div className="sm:col-span-2">
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">Nombre Completo *</label>
+                            <input
+                              type="text"
+                              required
+                              value={form.nombre}
+                              onChange={(e) => setForm({ ...form, nombre: e.target.value })}
+                              placeholder="Ej: Juan Carlos Pérez Gómez"
+                              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                            />
                           </div>
-                        )}
-                        {emailCheck.puede_usar && emailCheck.requiere_confirmacion && !emailConfirmed && (
-                          <div className={`p-2.5 rounded-xl border text-xs space-y-2 ${
-                            emailCheck.estado === 'no_existe_buzon'
-                              ? 'bg-amber-50 border-amber-300 text-amber-900'
-                              : 'bg-teal-50/80 border-teal-200 text-teal-950'
-                          }`}>
-                            <div className="flex items-start gap-1.5">
-                              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
-                              <p>{emailCheck.mensaje}</p>
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">DNI / RUC</label>
+                            <input
+                              type="text"
+                              value={form.documento}
+                              onChange={(e) => setForm({ ...form, documento: e.target.value })}
+                              placeholder="Ej: 74859612"
+                              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">Teléfono / WhatsApp</label>
+                            <input
+                              type="text"
+                              value={form.telefono}
+                              onChange={(e) => setForm({ ...form, telefono: e.target.value })}
+                              placeholder="Ej: 951234567"
+                              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center justify-between">
+                              <span>Correo de Acceso *</span>
+                              {checkingEmail && (
+                                <span className="text-[10px] text-teal-600 flex items-center gap-1">
+                                  <RefreshCw className="w-3 h-3 animate-spin" />
+                                </span>
+                              )}
+                            </label>
+                            <input
+                              type="email"
+                              required
+                              value={form.email}
+                              onChange={(e) => handleParticularEmailChange(e.target.value)}
+                              onBlur={() => verifyParticularEmail(form.email)}
+                              placeholder="juan.perez@gmail.com"
+                              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">Contraseña de Acceso *</label>
+                            <input
+                              type="password"
+                              required
+                              value={form.password}
+                              onChange={(e) => setForm({ ...form, password: e.target.value })}
+                              placeholder="••••••••"
+                              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                            />
+                          </div>
+                          {form.email && emailCheck && (
+                            <div className="sm:col-span-2">
+                              {!emailCheck.puede_usar && (
+                                <div className="p-2.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800 space-y-1">
+                                  <p className="font-bold flex items-center gap-1 text-red-700">
+                                    <AlertCircle className="w-3.5 h-3.5" /> Correo ya vinculado
+                                  </p>
+                                  <p>{emailCheck.mensaje}</p>
+                                </div>
+                              )}
+                              {emailCheck.puede_usar && emailCheck.requiere_confirmacion && !emailConfirmed && (
+                                <div className={`p-2.5 rounded-xl border text-xs space-y-2 ${
+                                  emailCheck.estado === 'no_existe_buzon'
+                                    ? 'bg-amber-50 border-amber-300 text-amber-900'
+                                    : 'bg-teal-50/80 border-teal-200 text-teal-950'
+                                }`}>
+                                  <div className="flex items-start gap-1.5">
+                                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                                    <p>{emailCheck.mensaje}</p>
+                                  </div>
+                                  <div className="flex justify-end">
+                                    <button
+                                      type="button"
+                                      onClick={() => setEmailConfirmed(true)}
+                                      className="px-3 py-1 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-lg flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <Check className="w-3.5 h-3.5" /> Sí, continuar con este correo
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                              {emailCheck.puede_usar && (emailConfirmed || !emailCheck.requiere_confirmacion) && (
+                                <div className="p-2 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 flex items-center gap-1.5 font-medium">
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                  <span>Correo verificado y confirmado.</span>
+                                </div>
+                              )}
                             </div>
-                            <div className="flex justify-end">
-                              <button
-                                type="button"
-                                onClick={() => setEmailConfirmed(true)}
-                                className="px-3 py-1 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-lg flex items-center gap-1 cursor-pointer"
-                              >
-                                <Check className="w-3.5 h-3.5" /> Sí, seguir con este correo y crear normal
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                        {emailCheck.puede_usar && (emailConfirmed || !emailCheck.requiere_confirmacion) && (
-                          <div className="p-2 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 flex items-center gap-1.5 font-medium">
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                            <span>Correo verificado y confirmado para este cliente particular.</span>
-                          </div>
-                        )}
+                          )}
+                        </div>
                       </div>
-                    )}
+
+                      {/* Section 4: Plan y Suscripción */}
+                      <div className="p-4 rounded-2xl bg-slate-50/70 border border-slate-200/80">
+                        <SuscripcionSelectorForm
+                          planServicio={form.plan_servicio}
+                          fechaVencimiento={form.fecha_vencimiento}
+                          corteAutomatico={form.corte_automatico}
+                          onChange={(subData) => setForm((prev) => ({ ...prev, ...subData }))}
+                        />
+                      </div>
+                    </div>
+
+                    {/* COLUMNA DERECHA: 2. Datos del Vehículo + 3. GPS Teltonika */}
+                    <div className="space-y-4">
+                      <div className="p-4 rounded-2xl bg-slate-50/70 border border-slate-200/80">
+                        <h4 className="text-xs font-bold text-teal-700 uppercase tracking-wider flex items-center gap-1.5 mb-3">
+                          <Car className="w-3.5 h-3.5" /> 2. Datos del Vehículo
+                        </h4>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">Placa Vehicular *</label>
+                            <input
+                              type="text"
+                              required
+                              value={form.placa}
+                              onChange={(e) => setForm({ ...form, placa: e.target.value })}
+                              placeholder="V5B-123"
+                              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs uppercase font-mono font-bold focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">Tipo de Vehículo</label>
+                            <select
+                              value={form.tipo_vehiculo}
+                              onChange={(e) => setForm({ ...form, tipo_vehiculo: e.target.value })}
+                              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                            >
+                              {TIPOS_VEHICULO.map(t => (
+                                <option key={t.value} value={t.value}>{t.label}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">Marca</label>
+                            <input
+                              type="text"
+                              value={form.marca}
+                              onChange={(e) => setForm({ ...form, marca: e.target.value })}
+                              placeholder="Toyota, Kia, Hyundai..."
+                              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">Modelo</label>
+                            <input
+                              type="text"
+                              value={form.modelo}
+                              onChange={(e) => setForm({ ...form, modelo: e.target.value })}
+                              placeholder="Yaris, Cerato, Hilux..."
+                              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">Color</label>
+                            <input
+                              type="text"
+                              value={form.color}
+                              onChange={(e) => setForm({ ...form, color: e.target.value })}
+                              placeholder="Negro, Plata, Blanco..."
+                              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">Límite Velocidad (km/h)</label>
+                            <input
+                              type="number"
+                              value={form.limite_velocidad}
+                              onChange={(e) => setForm({ ...form, limite_velocidad: e.target.value })}
+                              min="40"
+                              max="180"
+                              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Section 3: GPS Teltonika */}
+                      <div className="p-4 rounded-2xl bg-slate-50/70 border border-slate-200/80">
+                        <h4 className="text-xs font-bold text-teal-700 uppercase tracking-wider flex items-center gap-1.5 mb-3">
+                          <Radio className="w-3.5 h-3.5" /> 3. Asignación de GPS Teltonika
+                        </h4>
+                        <div className={`grid grid-cols-1 ${isDistribuidor ? '' : 'sm:grid-cols-2'} gap-3`}>
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">
+                              {isDistribuidor ? 'Seleccionar de Mi Stock GPS Disponible' : 'GPS Disponible en Almacén'}
+                            </label>
+                            <select
+                              value={form.dispositivo_id}
+                              onChange={(e) => setForm({ ...form, dispositivo_id: e.target.value, imei: '' })}
+                              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                            >
+                              <option value="">
+                                {dispositivosDisp.length === 0
+                                  ? '-- Sin equipos libres en stock --'
+                                  : '-- Seleccionar de la lista --'}
+                              </option>
+                              {dispositivosDisp.map(d => (
+                                <option key={d.id} value={d.id}>
+                                  IMEI: {d.imei} ({d.modelo}{d.operador_sim ? ` - ${d.operador_sim}` : ''})
+                                </option>
+                              ))}
+                            </select>
+                            {isDistribuidor && dispositivosDisp.length === 0 && (
+                              <p className="text-[11px] text-amber-700 mt-1.5">
+                                No tienes equipos libres en tu stock GPS. Solicita nuevos equipos a Industrias CopAI.
+                              </p>
+                            )}
+                          </div>
+                          {!isDistribuidor && (
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-700 mb-1">O Escribir IMEI Directamente</label>
+                              <input
+                                type="text"
+                                value={form.imei}
+                                onChange={(e) => setForm({ ...form, imei: e.target.value, dispositivo_id: '' })}
+                                placeholder="Ej: 865124071781266"
+                                maxLength="15"
+                                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                              />
+                              <GpsModelField imei={form.imei} value={form.modelo_gps ?? ''}
+                                onChange={(value) => setForm((prev) => ({ ...prev, modelo_gps: value }))} />
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </div>
 
-                {/* Section 2: Vehículo */}
-                <div className="pt-3 border-t border-slate-100">
-                  <h4 className="text-xs font-bold text-teal-700 uppercase tracking-wider flex items-center gap-1.5 mb-3">
-                    <Car className="w-3.5 h-3.5" /> 2. Datos del Vehículo
-                  </h4>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Placa Vehicular *</label>
-                      <input
-                        type="text"
-                        required
-                        value={form.placa}
-                        onChange={(e) => setForm({ ...form, placa: e.target.value })}
-                        placeholder="V5B-123"
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs uppercase font-mono font-bold focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Marca</label>
-                      <input
-                        type="text"
-                        value={form.marca}
-                        onChange={(e) => setForm({ ...form, marca: e.target.value })}
-                        placeholder="Toyota, Kia, Hyundai..."
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Modelo</label>
-                      <input
-                        type="text"
-                        value={form.modelo}
-                        onChange={(e) => setForm({ ...form, modelo: e.target.value })}
-                        placeholder="Yaris, Cerato, Hilux..."
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Color</label>
-                      <input
-                        type="text"
-                        value={form.color}
-                        onChange={(e) => setForm({ ...form, color: e.target.value })}
-                        placeholder="Negro, Plata, Blanco..."
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Tipo de Vehículo</label>
-                      <select
-                        value={form.tipo_vehiculo}
-                        onChange={(e) => setForm({ ...form, tipo_vehiculo: e.target.value })}
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
-                      >
-                        {TIPOS_VEHICULO.map(t => (
-                          <option key={t.value} value={t.value}>{t.label}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Límite Velocidad (km/h)</label>
-                      <input
-                        type="number"
-                        value={form.limite_velocidad}
-                        onChange={(e) => setForm({ ...form, limite_velocidad: e.target.value })}
-                        min="40"
-                        max="180"
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Section 3: GPS Teltonika */}
-                <div className="pt-3 border-t border-slate-100">
-                  <h4 className="text-xs font-bold text-teal-700 uppercase tracking-wider flex items-center gap-1.5 mb-3">
-                    <Radio className="w-3.5 h-3.5" /> 3. Asignación de GPS Teltonika
-                  </h4>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">GPS Disponible en Almacén</label>
-                      <select
-                        value={form.dispositivo_id}
-                        onChange={(e) => setForm({ ...form, dispositivo_id: e.target.value, imei: '' })}
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
-                      >
-                        <option value="">-- Seleccionar de la lista --</option>
-                        {dispositivosDisp.map(d => (
-                          <option key={d.id} value={d.id}>
-                            IMEI: {d.imei} ({d.modelo} - {d.operador_sim || 'SIM'})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">O Escribir IMEI Directamente</label>
-                      <input
-                        type="text"
-                        value={form.imei}
-                        onChange={(e) => setForm({ ...form, imei: e.target.value, dispositivo_id: '' })}
-                        placeholder="Ej: 865124071781266"
-                        maxLength="15"
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
-                      />
-                      <GpsModelField imei={form.imei} value={form.modelo_gps ?? ''}
-                        onChange={(value) => setForm((prev) => ({ ...prev, modelo_gps: value }))} />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Section 4: Plan y Tiempo de Suscripción */}
-                <div className="pt-3 border-t border-slate-100">
-                  <SuscripcionSelectorForm
-                    planServicio={form.plan_servicio}
-                    fechaVencimiento={form.fecha_vencimiento}
-                    corteAutomatico={form.corte_automatico}
-                    onChange={(subData) => setForm((prev) => ({ ...prev, ...subData }))}
-                  />
-                </div>
-
-                {/* Buttons */}
-                <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
+                {/* Footer Fijo siempre visible dentro de la tarjeta */}
+                <div className="flex items-center justify-end gap-3 px-5 py-3.5 border-t border-slate-100 bg-slate-50/80 flex-shrink-0">
                   <button
                     type="button"
                     onClick={() => setShowCreateModal(false)}
-                    className="px-4 py-2 border border-slate-200 text-slate-600 hover:bg-slate-50 text-xs font-medium rounded-xl transition-colors"
+                    className="px-4 py-2 border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 text-xs font-semibold rounded-xl transition-colors cursor-pointer"
                   >
                     Cancelar
                   </button>
                   <button
                     type="submit"
                     disabled={saving}
-                    className="px-5 py-2 bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold rounded-xl transition-all shadow-sm disabled:opacity-50 flex items-center gap-1.5"
+                    className="px-5 py-2.5 bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold rounded-xl transition-all shadow-sm disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
                   >
                     {saving ? 'Registrando...' : 'Registrar y Activar Rastreo'}
                   </button>
@@ -1303,9 +1330,11 @@ export default function ParticularesPage() {
                 <label className="block text-xs font-bold text-slate-700 mb-2">
                   Asignar Dispositivo GPS Teltonika
                 </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className={`grid grid-cols-1 ${isDistribuidor ? '' : 'sm:grid-cols-2'} gap-3`}>
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">Seleccionar de Almacén</label>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      {isDistribuidor ? 'Seleccionar de Mi Stock GPS' : 'Seleccionar de Almacén'}
+                    </label>
                     <select
                       value={addVehForm.dispositivo_id}
                       onChange={(e) => setAddVehForm({ ...addVehForm, dispositivo_id: e.target.value, imei: '' })}
@@ -1319,19 +1348,21 @@ export default function ParticularesPage() {
                       ))}
                     </select>
                   </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">O Escribir IMEI Nuevo</label>
-                    <input
-                      type="text"
-                      maxLength="15"
-                      value={addVehForm.imei}
-                      onChange={(e) => setAddVehForm({ ...addVehForm, imei: e.target.value.replace(/\D/g, ''), dispositivo_id: '' })}
-                      placeholder="865124071781266"
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono"
-                    />
-                    <GpsModelField imei={addVehForm.imei} value={addVehForm.modelo_gps ?? ''}
-                      onChange={(value) => setAddVehForm((prev) => ({ ...prev, modelo_gps: value }))} />
-                  </div>
+                  {!isDistribuidor && (
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">O Escribir IMEI Nuevo</label>
+                      <input
+                        type="text"
+                        maxLength="15"
+                        value={addVehForm.imei}
+                        onChange={(e) => setAddVehForm({ ...addVehForm, imei: e.target.value.replace(/\D/g, ''), dispositivo_id: '' })}
+                        placeholder="865124071781266"
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono"
+                      />
+                      <GpsModelField imei={addVehForm.imei} value={addVehForm.modelo_gps ?? ''}
+                        onChange={(value) => setAddVehForm((prev) => ({ ...prev, modelo_gps: value }))} />
+                    </div>
+                  )}
                 </div>
               </div>
 

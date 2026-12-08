@@ -80,8 +80,10 @@ export default function UsersPage() {
     try {
       if (!silent) setLoading(true);
       const requests = [axios.get(`${API}/api/usuarios/`, { headers })];
-      if (isMultiClient) {
+      if (isSuperadmin) {
         requests.push(axios.get(`${API}/api/empresas/`, { headers }));
+      } else if (isDistribuidor) {
+        requests.push(axios.get(`${API}/api/empresas/`, { headers, params: { tipo: 'particular' } }));
       }
       const [usrRes, empRes] = await Promise.all(requests);
       setUsuarios(usrRes.data);

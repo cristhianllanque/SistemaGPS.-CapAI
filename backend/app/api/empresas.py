@@ -320,7 +320,7 @@ def create_empresa(
     payload: schemas.EmpresaCreate,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
-    current_user: models.Usuario = Depends(require_role(['superadmin', 'distribuidor']))
+    current_user: models.Usuario = Depends(require_role(['superadmin']))
 ):
     # Validar primero que el correo del gerente no sea un Superadmin ni esté vinculado a otra empresa
     gerente_email_clean = None
