@@ -41,6 +41,8 @@ export default function DistribuidoresPage() {
   // Credenciales recién creadas (para copiar / compartir)
   const [createdCredentials, setCreatedCredentials] = useState(null);
   const [copiedKey, setCopiedKey] = useState('');
+  const [pendingLogoFile, setPendingLogoFile] = useState(null);
+  const [pendingLogoPreview, setPendingLogoPreview] = useState('');
 
   // Modal de Stock GPS (Asignar / Retirar dispositivos del Distribuidor)
   const [stockModalDist, setStockModalDist] = useState(null);
@@ -79,6 +81,8 @@ export default function DistribuidoresPage() {
 
   const openCreateModal = () => {
     setEditingDist(null);
+    setPendingLogoFile(null);
+    setPendingLogoPreview('');
     setForm({
       nombre: '',
       ruc_dni: '',
@@ -96,6 +100,8 @@ export default function DistribuidoresPage() {
 
   const openEditModal = (dist) => {
     setEditingDist(dist);
+    setPendingLogoFile(null);
+    setPendingLogoPreview(dist.logo_url ? getAssetUrl(dist.logo_url) : '');
     setForm({
       nombre: dist.nombre || '',
       ruc_dni: dist.ruc_dni || '',
@@ -109,6 +115,14 @@ export default function DistribuidoresPage() {
       usuario_password: '',
     });
     setShowFormModal(true);
+  };
+
+  const handleSelectModalLogo = (file) => {
+    if (!file) return;
+    setPendingLogoFile(file);
+    try {
+      setPendingLogoPreview(URL.createObjectURL(file));
+    } catch {}
   };
 
   const handleSubmitForm = async (e) => {
@@ -129,8 +143,16 @@ export default function DistribuidoresPage() {
           },
           authHeaders
         );
+        if (pendingLogoFile) {
+          const fd = new FormData();
+          fd.append('file', pendingLogoFile);
+          await axios.post(`${API}/api/distribuidores/${editingDist.id}/upload-logo`, fd, {
+            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'multipart/form-data' }
+          });
+        }
         showToast(`Distribuidor "${form.nombre}" actualizado correctamente.`);
         setShowFormModal(false);
+        setPendingLogoFile(null);
         fetchDistribuidores();
       } else {
         const payload = {
@@ -146,7 +168,15 @@ export default function DistribuidoresPage() {
           usuario_password: form.usuario_password,
         };
         const { data } = await axios.post(`${API}/api/distribuidores/`, payload, authHeaders);
+        if (pendingLogoFile && data?.id) {
+          const fd = new FormData();
+          fd.append('file', pendingLogoFile);
+          await axios.post(`${API}/api/distribuidores/${data.id}/upload-logo`, fd, {
+            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'multipart/form-data' }
+          });
+        }
         setShowFormModal(false);
+        setPendingLogoFile(null);
         setCreatedCredentials({
           nombre: data.nombre,
           email: payload.usuario_email,
@@ -642,6 +672,35 @@ export default function DistribuidoresPage() {
                         style={{ backgroundColor: c }}
                       />
                     ))}
+                  </div>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Logotipo del Distribuidor (PNG, JPG o WEBP)
+                  </label>
+                  <div className="flex items-center gap-3 p-3 rounded-xl border border-dashed border-slate-300 bg-slate-50/70">
+                    <div className="w-14 h-14 rounded-xl bg-white border border-slate-200 flex items-center justify-center overflow-hidden flex-shrink-0">
+                      {pendingLogoPreview ? (
+                        <img src={pendingLogoPreview} alt="Vista previa" className="w-full h-full object-contain p-1" />
+                      ) : (
+                        <Store size={22} style={{ color: form.color_primario || '#0F172A' }} />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-sky-600 text-white text-xs font-bold cursor-pointer transition-colors">
+                        <Upload size={13} />
+                        <span>{pendingLogoPreview ? 'Cambiar Logo' : 'Subir Logo'}</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                          className="hidden"
+                          onChange={(e) => handleSelectModalLogo(e.target.files?.[0])}
+                        />
+                      </label>
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        Aparecerá dentro del panel web y móvil del distribuidor y de sus clientes particulares.
+                      </p>
+                    </div>
                   </div>
                 </div>
               </div>
