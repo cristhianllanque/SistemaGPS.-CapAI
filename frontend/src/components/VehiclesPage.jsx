@@ -682,24 +682,6 @@ export default function VehiclesPage() {
                                 </span>
 
                                 <div className="flex items-center gap-1.5 flex-wrap" onClick={(e) => e.stopPropagation()}>
-                                  <ResguardoButton vehiculo={v} size="sm" />
-
-                                  {v.dispositivo?.tiene_corte_motor && (
-                                    <button
-                                      type="button"
-                                      onClick={() => setMotorControlVehicle(v)}
-                                      className={`px-2.5 py-1.5 rounded-lg text-xs font-extrabold flex items-center gap-1 shadow-2xs transition-all active:scale-95 cursor-pointer ${
-                                        v.motor_cortado
-                                          ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                                          : 'bg-red-600 hover:bg-red-700 text-white'
-                                      }`}
-                                      title={v.motor_cortado ? 'Restaurar encendido de motor (DOUT1)' : 'Apagar motor remotamente (DOUT1 · ≤ 20 km/h)'}
-                                    >
-                                      {v.motor_cortado ? <Power size={13} /> : <PowerOff size={13} />}
-                                      <span>{v.motor_cortado ? 'Restaurar Motor' : 'Apagar Motor'}</span>
-                                    </button>
-                                  )}
-
                                   <button
                                     type="button"
                                     onClick={() => navigate(`/monitoreo?vehiculo=${v.id}`)}
@@ -734,6 +716,15 @@ export default function VehiclesPage() {
                                     </>
                                   )}
 
+                                  <button
+                                    type="button"
+                                    onClick={() => fetchData()}
+                                    className="p-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-400 hover:text-slate-700 border border-slate-200/80 transition-colors cursor-pointer"
+                                    title="Actualizar lectura del activo"
+                                  >
+                                    <RefreshCw size={14} />
+                                  </button>
+
                                   {canEdit && (
                                     <button
                                       type="button"
@@ -748,9 +739,15 @@ export default function VehiclesPage() {
                               </div>
                             </div>
 
-                            {/* Columna Derecha: Miniatura del Vehículo + Botón Refrescar */}
-                            <div className="flex flex-col items-end justify-between self-stretch flex-shrink-0">
-                              <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-slate-100 border border-slate-200/90 flex items-center justify-center overflow-hidden shadow-2xs">
+                            {/* Columna Derecha: Carrito + Controles Táctiles Grandes (Escudo + Apagar/Restaurar Motor) */}
+                            <div
+                              className="flex flex-col items-center gap-2 flex-shrink-0 w-16 sm:w-[72px]"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <div
+                                onClick={() => navigate(`/monitoreo?vehiculo=${v.id}`)}
+                                className="w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-2xl bg-slate-100 border border-slate-200/90 flex items-center justify-center overflow-hidden shadow-2xs cursor-pointer"
+                              >
                                 {v.foto_url ? (
                                   <img
                                     src={getAssetUrl(v.foto_url)}
@@ -759,21 +756,33 @@ export default function VehiclesPage() {
                                     onError={(e) => { e.target.style.display = 'none'; }}
                                   />
                                 ) : (
-                                  <Car size={26} className={isIgnitionOn ? 'text-emerald-600' : 'text-slate-400'} />
+                                  <Car size={28} className={isIgnitionOn ? 'text-emerald-600' : 'text-slate-400'} />
                                 )}
                               </div>
 
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  fetchData();
-                                }}
-                                className="w-8 h-8 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-400 hover:text-slate-700 flex items-center justify-center transition-colors cursor-pointer mt-2"
-                                title="Actualizar lectura del activo"
-                              >
-                                <RefreshCw size={14} />
-                              </button>
+                              <ResguardoButton vehiculo={v} variant="tile" />
+
+                              {v.dispositivo?.tiene_corte_motor && (
+                                <button
+                                  type="button"
+                                  onClick={() => setMotorControlVehicle(v)}
+                                  className={`w-16 sm:w-[72px] py-2 px-1 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-white shadow-sm active:scale-95 transition-all cursor-pointer ${
+                                    v.motor_cortado
+                                      ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/30'
+                                      : 'bg-red-600 hover:bg-red-700 shadow-red-600/30'
+                                  }`}
+                                  title={
+                                    v.motor_cortado
+                                      ? 'Habilitar / Restaurar encendido de motor (DOUT1)'
+                                      : 'Apagar motor remotamente (DOUT1 · ≤ 20 km/h)'
+                                  }
+                                >
+                                  {v.motor_cortado ? <Power size={20} strokeWidth={2.4} /> : <PowerOff size={20} strokeWidth={2.4} />}
+                                  <span className="text-[10px] font-black leading-tight tracking-tight">
+                                    {v.motor_cortado ? 'Habilitar' : 'Apagar'}
+                                  </span>
+                                </button>
+                              )}
                             </div>
                           </div>
                         </div>

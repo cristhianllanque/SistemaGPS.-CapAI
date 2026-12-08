@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
-import { Radio, Plus, Search, Edit2, Trash2, X, Check, Wifi, WifiOff, AlertCircle, Shield, Calendar, RefreshCw } from 'lucide-react';
+import { Radio, Plus, Search, Edit2, Trash2, X, Check, Wifi, WifiOff, AlertCircle, Shield, Calendar, RefreshCw, PowerOff } from 'lucide-react';
 import { API_BASE_URL as API } from '../config';
 import { useLiveSync } from '../utils/liveSync';
 
@@ -456,6 +456,7 @@ export default function DevicesPage() {
                 <th className="text-left px-4 py-3 font-semibold text-slate-600">SIM / Operador</th>
                 <th className="text-left px-4 py-3 font-semibold text-slate-600">Señal en Vivo</th>
                 <th className="text-left px-4 py-3 font-semibold text-slate-600">Pánico</th>
+                <th className="text-left px-4 py-3 font-semibold text-slate-600">Corte Motor</th>
                 <th className="text-left px-4 py-3 font-semibold text-slate-600">Estado</th>
                 <th className="text-left px-4 py-3 font-semibold text-slate-600">Vehículo</th>
                 <th className="text-right px-4 py-3 font-semibold text-slate-600">Acciones</th>
@@ -464,7 +465,7 @@ export default function DevicesPage() {
             <tbody className="divide-y divide-slate-100">
               {dispositivos.length === 0 ? (
                 <tr>
-                  <td colSpan={isSuperAdmin ? "10" : "9"} className="text-center py-12 text-slate-400">
+                  <td colSpan={isSuperAdmin ? "11" : "10"} className="text-center py-12 text-slate-400">
                     <Radio size={40} className="mx-auto mb-3 opacity-30" />
                     <p className="font-medium">No hay dispositivos registrados</p>
                     <p className="text-xs mt-1">Registre su primer dispositivo Teltonika FMC130</p>
@@ -529,6 +530,15 @@ export default function DevicesPage() {
                     {d.tiene_boton_panico ? (
                       <span className="inline-flex items-center gap-1 text-xs font-medium text-red-600 bg-red-50 px-2 py-0.5 rounded-full">
                         <Shield size={12} /> Sí
+                      </span>
+                    ) : (
+                      <span className="text-xs text-slate-400">No</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-3">
+                    {d.tiene_corte_motor ? (
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full">
+                        <PowerOff size={12} /> Sí
                       </span>
                     ) : (
                       <span className="text-xs text-slate-400">No</span>

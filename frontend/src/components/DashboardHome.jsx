@@ -237,41 +237,43 @@ export default function DashboardHome() {
                         {[vItem.marca, vItem.modelo, vItem.color].filter(Boolean).join(' • ') || 'Unidad con GPS Teltonika Activo'}
                       </p>
                     </div>
-                    <div className="flex items-center gap-2 flex-shrink-0">
-                      <ResguardoButton
-                        vehiculo={vItem}
-                        size="md"
-                        onToggled={(patch) => {
-                          setMisVehiculos((prev) =>
-                            prev.map((item) => (item.id === vItem.id ? { ...item, ...patch } : item))
-                          );
-                        }}
-                      />
-                      {vItem.dispositivo?.tiene_corte_motor && (
-                        <button
-                          type="button"
-                          onClick={() => setMotorControlVehicle(vItem)}
-                          className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 text-white shadow-sm active:scale-95 transition-all cursor-pointer ${
-                            vItem.motor_cortado
-                              ? 'bg-emerald-600 hover:bg-emerald-700'
-                              : 'bg-red-600 hover:bg-red-700'
-                          }`}
-                          title={vItem.motor_cortado ? 'Restaurar Motor (DOUT1)' : 'Apagar Motor Remoto (DOUT1)'}
-                          aria-label={vItem.motor_cortado ? 'Restaurar Motor' : 'Apagar Motor'}
-                        >
-                          {vItem.motor_cortado ? <Power size={17} /> : <PowerOff size={17} />}
-                        </button>
-                      )}
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/monitoreo?vehiculo=${vItem.id}`)}
+                      className="px-3.5 py-2.5 rounded-xl text-white text-xs font-extrabold shadow-sm active:scale-95 transition-all cursor-pointer flex items-center gap-1.5 flex-shrink-0"
+                      style={{ backgroundColor: primaryColor }}
+                    >
+                      <Map size={15} />
+                      <span>Ver Mapa</span>
+                    </button>
+                  </div>
+
+                  {/* Controles de Seguridad Táctiles (Escudo + Apagar/Habilitar Motor) */}
+                  <div className={`grid ${vItem.dispositivo?.tiene_corte_motor ? 'grid-cols-2' : 'grid-cols-1'} gap-2.5`}>
+                    <ResguardoButton
+                      vehiculo={vItem}
+                      variant="pill"
+                      onToggled={(patch) => {
+                        setMisVehiculos((prev) =>
+                          prev.map((item) => (item.id === vItem.id ? { ...item, ...patch } : item))
+                        );
+                      }}
+                    />
+                    {vItem.dispositivo?.tiene_corte_motor && (
                       <button
                         type="button"
-                        onClick={() => navigate(`/monitoreo?vehiculo=${vItem.id}`)}
-                        className="px-3.5 py-2.5 rounded-xl text-white text-xs font-extrabold shadow-sm active:scale-95 transition-all cursor-pointer flex items-center gap-1.5 flex-shrink-0"
-                        style={{ backgroundColor: primaryColor }}
+                        onClick={() => setMotorControlVehicle(vItem)}
+                        className={`h-12 px-3 rounded-2xl flex items-center justify-center gap-2 text-white text-xs sm:text-sm font-black shadow-sm active:scale-95 transition-all cursor-pointer ${
+                          vItem.motor_cortado
+                            ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/25'
+                            : 'bg-red-600 hover:bg-red-700 shadow-red-600/25'
+                        }`}
+                        title={vItem.motor_cortado ? 'Habilitar / Restaurar Motor (DOUT1)' : 'Apagar Motor Remoto (DOUT1)'}
                       >
-                        <Map size={15} />
-                        <span>Ver Mapa</span>
+                        {vItem.motor_cortado ? <Power size={18} strokeWidth={2.4} /> : <PowerOff size={18} strokeWidth={2.4} />}
+                        <span>{vItem.motor_cortado ? 'Habilitar Motor' : 'Apagar Motor'}</span>
                       </button>
-                    </div>
+                    )}
                   </div>
 
                   {/* Telemetría Rápida */}
