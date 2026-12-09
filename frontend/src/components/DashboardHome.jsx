@@ -765,10 +765,10 @@ export default function DashboardHome() {
                 <Radio size={20} className="text-blue-600 flex-shrink-0" />
                 <div>
                   <h2 className="text-base md:text-lg font-bold text-slate-800">
-                    Control Anual de Chips SIM M2M (Teca IoT)
+                    Control de Chips SIM M2M (Connected by AT&amp;T / M2M)
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Recordatorio de renovación anual de planes de datos SIMCARD, ICCID y costo a pagar por cada GPS
+                    Control de vigencia mensual/anual de planes SIMCARD, ICCID, APN y costo por cada GPS
                   </p>
                 </div>
               </div>
@@ -788,7 +788,7 @@ export default function DashboardHome() {
                     <th className="text-left py-2.5 font-semibold">Dispositivo / Vehículo</th>
                     <th className="text-left py-2.5 font-semibold">ICCID / Operador</th>
                     <th className="text-left py-2.5 font-semibold">Plan Contratado</th>
-                    <th className="text-left py-2.5 font-semibold">Costo Anual</th>
+                    <th className="text-left py-2.5 font-semibold">Costo</th>
                     <th className="text-left py-2.5 font-semibold">Vigencia / Días</th>
                     <th className="text-right py-2.5 font-semibold">Acción</th>
                   </tr>
@@ -813,7 +813,7 @@ export default function DashboardHome() {
                           <div className="font-mono text-[11px] text-slate-400">IMEI: {d.imei}</div>
                         </td>
                         <td className="py-2.5 text-xs">
-                          <div className="font-semibold text-slate-700">{d.operador_sim || 'Teca IoT'}</div>
+                          <div className="font-semibold text-slate-700">{d.operador_sim || 'Connected by AT&T'}</div>
                           {d.iccid_sim && <div className="font-mono text-[11px] text-slate-500">ICC: {d.iccid_sim}</div>}
                         </td>
                         <td className="py-2.5 text-xs text-slate-700 max-w-[240px] truncate" title={d.plan_sim || ''}>
@@ -822,7 +822,7 @@ export default function DashboardHome() {
                         <td className="py-2.5 text-xs">
                           {d.costo_sim != null ? (
                             <span className="font-extrabold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded">
-                              S/ {Number(d.costo_sim).toFixed(2)}
+                              S/ {Number(d.costo_sim).toFixed(2)}/{/mensual/i.test(String(d.plan_sim || '')) ? 'mes' : 'año'}
                             </span>
                           ) : '—'}
                         </td>

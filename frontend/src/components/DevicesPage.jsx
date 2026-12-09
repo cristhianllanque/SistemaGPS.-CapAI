@@ -13,6 +13,7 @@ const ESTADOS = [
 ];
 
 const OPERADORES = [
+  'Connected by AT&T',
   'Teca IoT (M2M)',
   'Multioperador M2M',
   'Claro',
@@ -21,27 +22,19 @@ const OPERADORES = [
   'Entel'
 ];
 
-// Catálogo limpio de Planes SIMCARD IoT-M2M (1 al 18) en orden numérico
+// Catálogo limpio de Planes SIMCARD IoT-M2M (Proveedor Principal: Connected by AT&T)
 const TODOS_PLANES_SIM = [
-  '1) PLAN SIMCARD IOT-M2M 5MB/MES x 1AÑO (MOVISTAR, CLARO Y ENTEL)',
-  '2) PLAN SIMCARD IOT-M2M 10MB/MES x 1AÑO (MOVISTAR, CLARO, ENTEL Y BITEL)',
-  '3) PLAN SIMCARD IOT-M2M 10MB/MES x 1AÑO (MOVISTAR, CLARO Y ENTEL)',
-  '4) PLAN SIMCARD IOT-M2M 15MB/MES + SMS x 1AÑO (CLARO)',
-  '5) PLAN SIMCARD IOT-M2M 20MB/MES x 1AÑO (MOVISTAR Y CLARO)',
-  '6) PLAN SIMCARD IOT-M2M 20MB/MES x 1AÑO (MOVISTAR, CLARO, ENTEL Y BITEL)',
-  '7) PLAN SIMCARD IOT-M2M 20MB/MES x 1AÑO (MOVISTAR, CLARO Y ENTEL)',
-  '8) PLAN SIMCARD IOT-M2M 30MB/MES + SMS x 1AÑO (CLARO)',
-  '9) PLAN SIMCARD IOT-M2M 30MB/MES x 1AÑO (MOVISTAR, CLARO Y ENTEL)',
-  '10) PLAN SIMCARD IOT-M2M 30MB/MES x 1AÑO (MOVISTAR, CLARO, ENTEL Y BITEL)',
-  '11) PLAN SIMCARD IOT-M2M 60MB/MES x 1AÑO (MOVISTAR, CLARO, ENTEL Y BITEL)',
-  '12) PLAN SIMCARD IOT-M2M 60MB/MES x 1AÑO (MOVISTAR, CLARO Y ENTEL)',
-  '13) PLAN SIMCARD IOT-M2M 60MB/MES + SMS x 1AÑO (CLARO)',
-  '14) PLAN SIMCARD IOT-M2M 100MB/MES + SMS x 1AÑO (CLARO)',
-  '15) PLAN SIMCARD IOT-M2M 450MB/MES + SMS x 1AÑO (CLARO)',
-  '16) PLAN SIMCARD IOT-M2M 100MB/MES x 1AÑO (MOVISTAR, CLARO, ENTEL Y BITEL)',
-  '17) PLAN SIMCARD IOT-M2M 100MB/MES x 1AÑO (MOVISTAR, CLARO Y ENTEL)',
-  '18) PLAN SIMCARD IOT-M2M 200MB/MES x 1AÑO (MOVISTAR, CLARO Y ENTEL)',
+  'Connected by AT&T — 50 MB / Mes (Mensual)',
+  'Connected by AT&T — 50 MB / Mes (Anual)',
+  'Connected by AT&T — 100 MB / Mes (Mensual)',
+  'Plan M2M — 20 MB / Mes x 1 Año (Anterior)',
+  'Plan M2M — 30 MB / Mes x 1 Año (Anterior)',
+  'Plan M2M — 60 MB / Mes x 1 Año (Anterior)',
 ];
+
+function isMonthlySimPlan(planName) {
+  return /mensual/i.test(String(planName || ''));
+}
 
 function getTodayISO() {
   const now = new Date();
@@ -86,11 +79,11 @@ const ESTADO_COLORS = {
 
 const emptyForm = {
   empresa_id: '', imei: '', numero_serie: '', modelo: 'FMC130', version_firmware: '',
-  numero_sim: '', operador_sim: 'Teca IoT (M2M)', iccid_sim: '', apn_sim: '',
-  plan_sim: '',
-  costo_sim: '',
+  numero_sim: '', operador_sim: 'Connected by AT&T', iccid_sim: '', apn_sim: 'm2m005041.attz',
+  plan_sim: 'Connected by AT&T — 50 MB / Mes (Mensual)',
+  costo_sim: '8.00',
   fecha_activacion_sim: getTodayISO(),
-  fecha_vencimiento_sim: addMonthsToDateISO(getTodayISO(), 12),
+  fecha_vencimiento_sim: addMonthsToDateISO(getTodayISO(), 1),
   tiene_boton_panico: true,
   tiene_corte_motor: false,
   fecha_compra: '', notas: ''
@@ -192,7 +185,7 @@ export default function DevicesPage() {
     setForm({
       ...emptyForm,
       fecha_activacion_sim: today,
-      fecha_vencimiento_sim: addMonthsToDateISO(today, 12)
+      fecha_vencimiento_sim: addMonthsToDateISO(today, 1)
     });
     setError('');
     setShowModal(true);
@@ -220,12 +213,16 @@ export default function DevicesPage() {
 
   const handleSelectPlanSim = (selectedPlanId) => {
     const actDate = form.fecha_activacion_sim || getTodayISO();
+    const isAtt = /at&t/i.test(selectedPlanId);
+    const months = isMonthlySimPlan(selectedPlanId) ? 1 : 12;
     setForm((prev) => ({
       ...prev,
       plan_sim: selectedPlanId,
-      operador_sim: prev.operador_sim || 'Teca IoT (M2M)',
+      operador_sim: isAtt ? 'Connected by AT&T' : (prev.operador_sim || 'Connected by AT&T'),
+      apn_sim: isAtt ? 'm2m005041.attz' : prev.apn_sim,
+      costo_sim: isAtt && isMonthlySimPlan(selectedPlanId) && (!prev.costo_sim || prev.costo_sim === '0') ? '8.00' : prev.costo_sim,
       fecha_activacion_sim: actDate,
-      fecha_vencimiento_sim: selectedPlanId ? addMonthsToDateISO(actDate, 12) : prev.fecha_vencimiento_sim
+      fecha_vencimiento_sim: selectedPlanId ? addMonthsToDateISO(actDate, months) : prev.fecha_vencimiento_sim
     }));
   };
 
@@ -497,7 +494,7 @@ export default function DevicesPage() {
                       </span>
                       {d.costo_sim != null && (
                         <span className="text-[10px] font-extrabold bg-indigo-50 text-indigo-700 border border-indigo-200 px-1.5 py-0.5 rounded">
-                          S/ {Number(d.costo_sim).toFixed(2)}/año
+                          S/ {Number(d.costo_sim).toFixed(2)}/{isMonthlySimPlan(d.plan_sim) ? 'mes' : 'año'}
                         </span>
                       )}
                     </div>
@@ -662,15 +659,15 @@ export default function DevicesPage() {
                 </div>
               </div>
 
-              {/* Bloque Limpio: Chip SIM M2M, Plan, Costo Anual y Vigencia */}
+              {/* Bloque Limpio: Chip SIM M2M, Plan, Costo y Vigencia */}
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
                 <div className="text-xs font-semibold text-slate-700 uppercase tracking-wider">
-                  Datos de SIMCARD M2M &amp; Vigencia Anual
+                  Datos de SIMCARD M2M (Connected by AT&amp;T)
                 </div>
 
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Plan SIMCARD (1 al 18)
+                    Plan SIMCARD
                   </label>
                   <select
                     value={form.plan_sim}
@@ -678,6 +675,9 @@ export default function DevicesPage() {
                     className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
                   >
                     <option value="">Seleccionar plan...</option>
+                    {form.plan_sim && !TODOS_PLANES_SIM.includes(form.plan_sim) && (
+                      <option value={form.plan_sim}>{form.plan_sim}</option>
+                    )}
                     {TODOS_PLANES_SIM.map((planName) => (
                       <option key={planName} value={planName}>{planName}</option>
                     ))}
@@ -695,12 +695,12 @@ export default function DevicesPage() {
                       value={form.iccid_sim}
                       onChange={(e) => setForm({ ...form, iccid_sim: e.target.value.replace(/\D/g, '') })}
                       className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      placeholder="8935711001103892037"
+                      placeholder="8901410..."
                     />
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Costo Anual (S/)
+                      {isMonthlySimPlan(form.plan_sim) ? 'Costo Mensual (S/)' : 'Costo Anual (S/)'}
                     </label>
                     <input
                       type="number"
@@ -708,7 +708,7 @@ export default function DevicesPage() {
                       value={form.costo_sim}
                       onChange={(e) => setForm({ ...form, costo_sim: e.target.value })}
                       className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      placeholder="Ej. 164.80"
+                      placeholder={isMonthlySimPlan(form.plan_sim) ? 'Ej. 8.00' : 'Ej. 96.00'}
                     />
                   </div>
                 </div>
@@ -718,7 +718,14 @@ export default function DevicesPage() {
                     <label className="block text-xs font-medium text-slate-700 mb-1">Operador / Proveedor</label>
                     <select
                       value={form.operador_sim}
-                      onChange={(e) => setForm({ ...form, operador_sim: e.target.value })}
+                      onChange={(e) => {
+                        const op = e.target.value;
+                        setForm((prev) => ({
+                          ...prev,
+                          operador_sim: op,
+                          apn_sim: op === 'Connected by AT&T' ? 'm2m005041.attz' : prev.apn_sim
+                        }));
+                      }}
                       className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
                     >
                       <option value="">Seleccionar...</option>
@@ -740,14 +747,14 @@ export default function DevicesPage() {
                       value={form.numero_sim}
                       onChange={(e) => setForm({ ...form, numero_sim: e.target.value.replace(/[^0-9A-Za-z+_-]/g, '') })}
                       className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      placeholder="Ej. 3197091316409 o 987654321"
+                      placeholder="Opcional (ej. 3197091316409)"
                     />
                   </div>
                 </div>
 
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    APN (Opcional)
+                    APN (Configuración Teltonika)
                   </label>
                   <input
                     type="text"
@@ -755,7 +762,7 @@ export default function DevicesPage() {
                     value={form.apn_sim}
                     onChange={(e) => setForm({ ...form, apn_sim: e.target.value })}
                     className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    placeholder="Ej. m2m.teca.pe / claro.pe / movistar.pe (para configuración Teltonika)"
+                    placeholder="m2m005041.attz"
                   />
                 </div>
 
@@ -769,10 +776,11 @@ export default function DevicesPage() {
                       value={form.fecha_activacion_sim}
                       onChange={(e) => {
                         const newAct = e.target.value;
+                        const months = isMonthlySimPlan(form.plan_sim) ? 1 : 12;
                         setForm((prev) => ({
                           ...prev,
                           fecha_activacion_sim: newAct,
-                          fecha_vencimiento_sim: newAct ? addMonthsToDateISO(newAct, 12) : prev.fecha_vencimiento_sim
+                          fecha_vencimiento_sim: newAct ? addMonthsToDateISO(newAct, months) : prev.fecha_vencimiento_sim
                         }));
                       }}
                       className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -788,11 +796,11 @@ export default function DevicesPage() {
                           type="button"
                           onClick={() => setForm((prev) => ({
                             ...prev,
-                            fecha_vencimiento_sim: addMonthsToDateISO(prev.fecha_activacion_sim || getTodayISO(), 12)
+                            fecha_vencimiento_sim: addMonthsToDateISO(prev.fecha_activacion_sim || getTodayISO(), 1)
                           }))}
-                          className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 hover:bg-slate-300 cursor-pointer"
+                          className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-sky-100 text-sky-700 hover:bg-sky-200 cursor-pointer"
                         >
-                          +1 Año
+                          +1 Mes
                         </button>
                         <button
                           type="button"
@@ -803,6 +811,16 @@ export default function DevicesPage() {
                           className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 hover:bg-slate-300 cursor-pointer"
                         >
                           +6M
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setForm((prev) => ({
+                            ...prev,
+                            fecha_vencimiento_sim: addMonthsToDateISO(prev.fecha_activacion_sim || getTodayISO(), 12)
+                          }))}
+                          className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 hover:bg-slate-300 cursor-pointer"
+                        >
+                          +1 Año
                         </button>
                       </div>
                     </div>
