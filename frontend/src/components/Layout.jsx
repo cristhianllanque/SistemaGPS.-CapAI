@@ -113,6 +113,8 @@ export default function Layout() {
   const [trackingAlert, setTrackingAlert] = useState(null);
   const [trackingMuted, setTrackingMuted] = useState(false);
   const [ignitionNotice, setIgnitionNotice] = useState(null);
+  const [ignitionActionBusy, setIgnitionActionBusy] = useState(null);
+  const ignitionDismissedAtRef = React.useRef(new Map());
   const [speedNotice, setSpeedNotice] = useState(null);
   const speedNoticeTimerRef = React.useRef(null);
   const dismissedAlertIdsRef = React.useRef(new Set());
@@ -120,6 +122,23 @@ export default function Layout() {
   const notifiedAlertKeysRef = React.useRef(new Set());
   const [pushPermission, setPushPermission] = useState(() => getNotificationPermissionState());
   const [pushToast, setPushToast] = useState('');
+
+  const openIgnitionNotice = useCallback((notice, { force = false } = {}) => {
+    if (!notice?.vehiculo_id) return;
+    const vid = Number(notice.vehiculo_id);
+    if (!force) {
+      const dismissedAt = ignitionDismissedAtRef.current.get(vid);
+      if (dismissedAt && Date.now() - dismissedAt < 20000) {
+        return;
+      }
+    }
+    setIgnitionActionBusy(null);
+    setIgnitionNotice({
+      vehiculo_id: vid,
+      placa: notice.placa || 'Tu vehículo',
+      fecha_hora: notice.fecha_hora || new Date().toISOString()
+    });
+  }, []);
 
   const applyAlertResolved = useCallback((msg) => {
     if (!msg) return;
@@ -391,11 +410,11 @@ export default function Layout() {
       const ignVehId = params.get('resguardo_ign');
       if (ignVehId) {
         const placaParam = params.get('placa') || 'Tu vehículo';
-        setIgnitionNotice({
+        openIgnitionNotice({
           vehiculo_id: Number(ignVehId),
           placa: placaParam,
           fecha_hora: new Date().toISOString()
-        });
+        }, { force: true });
         if (getNotificationPermissionState() === 'granted') {
           siren.playResguardoNotice();
         }
@@ -418,7 +437,7 @@ export default function Layout() {
             const vId = Number(parsedUrl.searchParams.get('resguardo_ign') || 0);
             const pl = parsedUrl.searchParams.get('placa') || 'Tu vehículo';
             if (vId) {
-              setIgnitionNotice({ vehiculo_id: vId, placa: pl, fecha_hora: new Date().toISOString() });
+              openIgnitionNotice({ vehiculo_id: vId, placa: pl, fecha_hora: new Date().toISOString() }, { force: true });
             }
           } catch {}
           if (getNotificationPermissionState() === 'granted') {
@@ -453,7 +472,7 @@ export default function Layout() {
               const vId = Number(parsedUrl.searchParams.get('resguardo_ign') || 0);
               const pl = parsedUrl.searchParams.get('placa') || 'Tu vehículo';
               if (vId) {
-                setIgnitionNotice({ vehiculo_id: vId, placa: pl, fecha_hora: new Date().toISOString() });
+                openIgnitionNotice({ vehiculo_id: vId, placa: pl, fecha_hora: new Date().toISOString() });
               }
             } catch {}
           } else if (pushTag.includes('copai-resguardo') || pushTag.includes('copai-jammer')) {
@@ -815,7 +834,7 @@ export default function Layout() {
           );
         }
       }
-      setIgnitionNotice({
+      openIgnitionNotice({
         vehiculo_id: lastJsonMessage.vehiculo_id,
         placa: lastJsonMessage.placa,
         fecha_hora: lastJsonMessage.fecha_hora || new Date().toISOString()
@@ -982,136 +1001,6 @@ export default function Layout() {
           onAttended={handleAlertAttended}
           onTrackOnMap={handleTrackAlertOnMap}
         />
-      )}
-
-      {/* Toast Compacto de Confirmación de Notificaciones (en PC esquina superior derecha, libre de controles del mapa) */}
-      {pushToast && (
-        <div className="fixed top-14 md:top-4 left-1/2 -translate-x-1/2 md:left-auto md:translate-x-0 md:right-5 z-[150] bg-slate-900/95 text-white border border-slate-700 px-3.5 py-1.5 rounded-full shadow-xl text-[11px] font-semibold flex items-center gap-2 max-w-[88vw] text-center animate-in fade-in">
-          <span className="truncate">{pushToast}</span>
-        </div>
-      )}
-
-      {/* Aviso Informativo de Exceso de Velocidad (solo notifica, no bloquea ni pide Atender) */}
-      {speedNotice && !ignitionNotice && (
-        <div className="fixed top-16 md:top-4 left-1/2 -translate-x-1/2 md:left-auto md:translate-x-0 md:right-5 z-[158] bg-slate-900/95 backdrop-blur-md text-white border border-amber-400/70 px-3.5 py-2.5 rounded-2xl shadow-2xl w-[92vw] max-w-sm flex items-center gap-3 animate-in fade-in">
-          <div className="w-9 h-9 rounded-xl bg-amber-400/20 text-amber-300 border border-amber-400/40 flex items-center justify-center flex-shrink-0">
-            <Gauge size={18} />
-          </div>
-          <div className="min-w-0 flex-1">
-            <p className="text-xs font-extrabold text-amber-300 leading-tight truncate">
-              Exceso de velocidad · {speedNotice.placa || 'Unidad'}
-            </p>
-            <p className="text-[11px] text-slate-200 leading-snug mt-0.5 truncate">
-              {speedNotice.conductor && speedNotice.conductor !== 'Sin conductor asignado'
-                ? `${speedNotice.conductor} · `
-                : ''}
-              <strong className="text-white">{speedNotice.velocidad} km/h</strong>{' '}
-              <span className="text-slate-400">(Lím. {speedNotice.limite} km/h)</span>
-            </p>
-          </div>
-          <div className="flex items-center gap-1 flex-shrink-0">
-            {speedNotice.vehiculo_id && (
-              <button
-                type="button"
-                onClick={() => {
-                  const vid = speedNotice.vehiculo_id;
-                  setSpeedNotice(null);
-                  navigate(`/monitoreo?vehiculo=${vid}`);
-                }}
-                className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-extrabold cursor-pointer active:scale-95"
-              >
-                Ver
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setSpeedNotice(null)}
-              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
-              aria-label="Cerrar aviso de velocidad"
-            >
-              <X size={14} />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Aviso Interactivo de Modo Resguardo (campanilla suave) cuando el vehículo es encendido: "¿Fuiste tú?" */}
-      {ignitionNotice && (
-        <div className="fixed top-16 md:top-4 left-1/2 -translate-x-1/2 md:left-auto md:translate-x-0 md:right-5 z-[160] bg-slate-900/95 backdrop-blur-md text-white border border-indigo-400/70 p-3.5 rounded-2xl shadow-2xl w-[92vw] max-w-sm animate-in fade-in">
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-xl bg-indigo-500/25 text-indigo-300 flex items-center justify-center flex-shrink-0 border border-indigo-400/30">
-              <Shield size={20} />
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-extrabold leading-tight truncate">
-                🔑 {ignitionNotice.placa} fue encendido
-              </p>
-              <p className="text-xs text-slate-300 leading-snug mt-0.5">
-                Tu Modo Resguardo está activo. ¿Fuiste tú quien encendió el vehículo?
-              </p>
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-2 mt-3">
-            <button
-              type="button"
-              onClick={async () => {
-                const vId = ignitionNotice.vehiculo_id;
-                const placa = ignitionNotice.placa;
-                siren.stop();
-                setIgnitionNotice(null);
-                try {
-                  const activeTok = localStorage.getItem('token');
-                  await axios.put(
-                    `${API_BASE_URL}/api/vehiculos/${vId}/resguardo`,
-                    { activo: false },
-                    { headers: { Authorization: `Bearer ${activeTok}` }, timeout: 6000 }
-                  );
-                  updateVehicleResguardoInAllFleetCaches(vId, { modo_resguardo: false });
-                  emitLiveSync({ type: 'resguardo_updated', entity: 'vehiculos', vehiculo_id: vId, modo_resguardo: false });
-                  setPushToast(`🔓 Sí fui yo · Modo Resguardo desactivado (${placa})`);
-                  setTimeout(() => setPushToast(''), 3500);
-                } catch {}
-              }}
-              className="py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold cursor-pointer active:scale-95 shadow-sm"
-            >
-              ✅ Sí, fui yo
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                const vId = ignitionNotice.vehiculo_id;
-                const placa = ignitionNotice.placa;
-                siren.stop();
-                setIgnitionNotice(null);
-                try {
-                  const activeTok = localStorage.getItem('token');
-                  const { data: created } = await axios.post(
-                    `${API_BASE_URL}/api/vehiculos/${vId}/resguardo/no-fui-yo`,
-                    {},
-                    { headers: { Authorization: `Bearer ${activeTok}` }, timeout: 8000 }
-                  );
-                  if (created?.id) {
-                    dismissedAlertIdsRef.current.add(`${Number(created.id)}:${created.fecha_hora || ''}`);
-                    setTrackingAlert(created);
-                    setTrackingMuted(true);
-                    emitLiveSync({
-                      type: 'resguardo_tracking_started',
-                      entity: 'alertas',
-                      vehiculo_id: vId,
-                      alerta: created
-                    });
-                  }
-                } catch {}
-                navigate(`/monitoreo?vehiculo=${vId}`);
-                setPushToast(`🚨 Seguimiento activo en ROJO para ${placa} · Toca "Solucionado" al finalizar`);
-                setTimeout(() => setPushToast(''), 4500);
-              }}
-              className="py-2 px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold cursor-pointer active:scale-95 shadow-sm"
-            >
-              🚨 No fui yo
-            </button>
-          </div>
-        </div>
       )}
 
       {/* Sidebar Desktop */}
@@ -1490,6 +1379,186 @@ export default function Layout() {
           onLogout={handleLogout}
         />
       </div>
+      {/* Toast Compacto de Confirmación (siempre encima de <main> y sin interceptar toques) */}
+      {pushToast && (
+        <div className="fixed top-16 md:top-4 left-1/2 -translate-x-1/2 md:left-auto md:translate-x-0 md:right-5 z-[9980] pointer-events-none bg-slate-900/95 text-white border border-slate-700 px-3.5 py-1.5 rounded-full shadow-xl text-[11px] font-semibold flex items-center gap-2 max-w-[88vw] text-center animate-in fade-in">
+          <span className="truncate">{pushToast}</span>
+        </div>
+      )}
+
+      {/* Aviso Informativo de Exceso de Velocidad (encima de <main>, con aislamiento de toques) */}
+      {speedNotice && !ignitionNotice && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          className="fixed top-16 md:top-4 left-4 right-4 md:left-auto md:right-5 z-[9985] bg-slate-900/95 backdrop-blur-md text-white border border-amber-400/70 px-3.5 py-2.5 rounded-2xl shadow-2xl md:w-[360px] flex items-center gap-3 animate-in fade-in"
+        >
+          <div className="w-9 h-9 rounded-xl bg-amber-400/20 text-amber-300 border border-amber-400/40 flex items-center justify-center flex-shrink-0">
+            <Gauge size={18} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-extrabold text-amber-300 leading-tight truncate">
+              Exceso de velocidad · {speedNotice.placa || 'Unidad'}
+            </p>
+            <p className="text-[11px] text-slate-200 leading-snug mt-0.5 truncate">
+              {speedNotice.conductor && speedNotice.conductor !== 'Sin conductor asignado'
+                ? `${speedNotice.conductor} · `
+                : ''}
+              <strong className="text-white">{speedNotice.velocidad} km/h</strong>{' '}
+              <span className="text-slate-400">(Lím. {speedNotice.limite} km/h)</span>
+            </p>
+          </div>
+          <div className="flex items-center gap-1 flex-shrink-0">
+            {speedNotice.vehiculo_id && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const vid = speedNotice.vehiculo_id;
+                  setSpeedNotice(null);
+                  navigate(`/monitoreo?vehiculo=${vid}`);
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-extrabold cursor-pointer active:scale-95 touch-manipulation"
+              >
+                Ver
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setSpeedNotice(null);
+              }}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer touch-manipulation"
+              aria-label="Cerrar aviso de velocidad"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Centrado con Fondo Bloqueante de Modo Resguardo ("¿Fuiste tú?"): imposible tocar botones detrás en celular */}
+      {ignitionNotice && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          className="fixed inset-0 z-[9995] flex items-center justify-center bg-slate-950/65 backdrop-blur-[2px] px-4 select-none"
+          style={{
+            paddingTop: 'max(1rem, calc(0.75rem + var(--android-safe-top, 0px)))',
+            paddingBottom: 'max(1rem, calc(0.75rem + var(--android-safe-bottom, 0px)))'
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[348px] sm:max-w-sm bg-slate-900 text-white border-2 border-indigo-400/80 p-5 rounded-2xl shadow-2xl animate-in fade-in"
+          >
+            <div className="flex items-start gap-3.5">
+              <div className="w-11 h-11 rounded-xl bg-indigo-500/25 text-indigo-300 flex items-center justify-center flex-shrink-0 border border-indigo-400/40">
+                <Shield size={22} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-300">
+                  Modo Resguardo Activo
+                </p>
+                <h3 className="text-base font-black leading-tight text-white mt-0.5 truncate">
+                  🔑 {ignitionNotice.placa} fue encendido
+                </h3>
+                <p className="text-xs text-slate-300 leading-relaxed mt-1">
+                  ¿Fuiste tú quien encendió el vehículo?
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 mt-5">
+              <button
+                type="button"
+                disabled={ignitionActionBusy !== null}
+                onClick={async (e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (ignitionActionBusy !== null) return;
+                  const vId = ignitionNotice.vehiculo_id;
+                  const placa = ignitionNotice.placa;
+                  setIgnitionActionBusy('yes');
+                  ignitionDismissedAtRef.current.set(Number(vId), Date.now());
+                  siren.stop();
+                  try {
+                    const activeTok = localStorage.getItem('token');
+                    await axios.put(
+                      `${API_BASE_URL}/api/vehiculos/${vId}/resguardo`,
+                      { activo: false },
+                      { headers: { Authorization: `Bearer ${activeTok}` }, timeout: 6000 }
+                    );
+                    updateVehicleResguardoInAllFleetCaches(vId, { modo_resguardo: false });
+                    emitLiveSync({ type: 'resguardo_updated', entity: 'vehiculos', vehiculo_id: vId, modo_resguardo: false });
+                    setPushToast(`🔓 Sí fui yo · Modo Resguardo desactivado (${placa})`);
+                    setTimeout(() => setPushToast(''), 3500);
+                  } catch {
+                    setPushToast(`⚠️ No se pudo desactivar el escudo ahora (${placa}). Intenta desde Mis Vehículos.`);
+                    setTimeout(() => setPushToast(''), 4000);
+                  } finally {
+                    setIgnitionActionBusy(null);
+                    setIgnitionNotice(null);
+                  }
+                }}
+                className="py-3.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 disabled:opacity-70 text-white text-sm font-extrabold cursor-pointer shadow-md touch-manipulation transition-colors"
+              >
+                {ignitionActionBusy === 'yes' ? 'Desactivando...' : '✅ Sí, fui yo'}
+              </button>
+              <button
+                type="button"
+                disabled={ignitionActionBusy !== null}
+                onClick={async (e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (ignitionActionBusy !== null) return;
+                  const vId = ignitionNotice.vehiculo_id;
+                  const placa = ignitionNotice.placa;
+                  setIgnitionActionBusy('no');
+                  ignitionDismissedAtRef.current.set(Number(vId), Date.now());
+                  siren.stop();
+                  try {
+                    const activeTok = localStorage.getItem('token');
+                    const { data: created } = await axios.post(
+                      `${API_BASE_URL}/api/vehiculos/${vId}/resguardo/no-fui-yo`,
+                      {},
+                      { headers: { Authorization: `Bearer ${activeTok}` }, timeout: 8000 }
+                    );
+                    if (created?.id) {
+                      dismissedAlertIdsRef.current.add(`${Number(created.id)}:${created.fecha_hora || ''}`);
+                      setTrackingAlert(created);
+                      setTrackingMuted(true);
+                      emitLiveSync({
+                        type: 'resguardo_tracking_started',
+                        entity: 'alertas',
+                        vehiculo_id: vId,
+                        alerta: created
+                      });
+                    }
+                  } catch {}
+                  setIgnitionActionBusy(null);
+                  setIgnitionNotice(null);
+                  navigate(`/monitoreo?vehiculo=${vId}`);
+                  setPushToast(`🚨 Seguimiento activo en ROJO para ${placa} · Toca "Solucionado" al finalizar`);
+                  setTimeout(() => setPushToast(''), 4500);
+                }}
+                className="py-3.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-500 active:bg-rose-700 disabled:opacity-70 text-white text-sm font-extrabold cursor-pointer shadow-md touch-manipulation transition-colors"
+              >
+                {ignitionActionBusy === 'no' ? 'Activando...' : '🚨 No fui yo'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Modal de Instalación PWA */}
       <InstallPwaModal
         show={showPrompt}
