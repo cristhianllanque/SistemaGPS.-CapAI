@@ -578,6 +578,20 @@ class TestFleetLifecycle(unittest.TestCase):
         self.db.commit()
 
         now = datetime.utcnow()
+        # 1) Paquetes de Crash Trace (AVL 247 en {2,3,4,5} o con AVL 257) deben ser ignorados por completo
+        trace_rec_1 = self.record(now - timedelta(seconds=15), satellites=10, latitude=-15.4980, longitude=-70.1330)
+        trace_rec_1["io_dict"] = {247: 4, 257: b"\x00\x01\x02\x03"}
+        trace_rec_1["crash_detectado"] = False
+        saved_trace_1 = tcp_listener.save_records_to_db(self.device_id, self.imei, [trace_rec_1])
+        self.assertIsNone(saved_trace_1["crash_alert_info"])
+
+        trace_rec_2 = self.record(now - timedelta(seconds=10), satellites=10, latitude=-15.4980, longitude=-70.1330)
+        trace_rec_2["io_dict"] = {247: 2}
+        trace_rec_2["crash_detectado"] = False
+        saved_trace_2 = tcp_listener.save_records_to_db(self.device_id, self.imei, [trace_rec_2])
+        self.assertIsNone(saved_trace_2["crash_alert_info"])
+
+        # 2) Impacto real (AVL 247 == 1) -> crea exactamente 1 alerta aislada a la empresa dueña
         crash_rec = self.record(now, satellites=10, latitude=-15.4980, longitude=-70.1330)
         crash_rec["speed"] = 42
         crash_rec["io_dict"] = {239: 1, 247: 1}
@@ -592,6 +606,36 @@ class TestFleetLifecycle(unittest.TestCase):
         other_pending = alertas_api.get_alertas_pendientes(None, None, self.db, user_other)
         self.assertEqual([a.tipo for a in origin_pending], ["choque"])
         self.assertEqual(other_pending, [])
+
+        # 3) Paquete repetido mientras sigue pendiente -> NO vuelve a disparar sirena ni duplica alerta
+        dup_rec = self.record(now + timedelta(seconds=10), satellites=10, latitude=-15.4981, longitude=-70.1331)
+        dup_rec["speed"] = 40
+        dup_rec["io_dict"] = {239: 1, 247: 1}
+        dup_rec["crash_detectado"] = True
+        saved_dup = tcp_listener.save_records_to_db(self.device_id, self.imei, [dup_rec])
+        self.assertIsNone(saved_dup["crash_alert_info"])
+
+        # 4) Usuario marca la alerta como 'falsa_alarma' -> otro paquete dentro de 3 min NO genera bucle
+        alerta_db = self.db.query(models.AlertaPanico).filter(models.AlertaPanico.id == origin_pending[0].id).first()
+        alerta_db.estado = "falsa_alarma"
+        self.db.commit()
+
+        within_cooldown = self.record(now + timedelta(seconds=30), satellites=10, latitude=-15.4982, longitude=-70.1332)
+        within_cooldown["speed"] = 10
+        within_cooldown["io_dict"] = {239: 1, 247: 1}
+        within_cooldown["crash_detectado"] = True
+        saved_cool = tcp_listener.save_records_to_db(self.device_id, self.imei, [within_cooldown])
+        self.assertIsNone(saved_cool["crash_alert_info"])
+        self.assertEqual(alertas_api.get_alertas_pendientes(None, None, self.db, user_origin), [])
+
+        # 5) Pasados 4 minutos (> cooldown de 3 min), un impacto real nuevo sí genera alerta
+        after_cooldown = self.record(now + timedelta(minutes=4), satellites=10, latitude=-15.4990, longitude=-70.1340)
+        after_cooldown["speed"] = 35
+        after_cooldown["io_dict"] = {239: 1, 247: 6}
+        after_cooldown["crash_detectado"] = True
+        saved_after = tcp_listener.save_records_to_db(self.device_id, self.imei, [after_cooldown])
+        self.assertIsNotNone(saved_after["crash_alert_info"])
+        self.assertEqual(len(alertas_api.get_alertas_pendientes(None, None, self.db, user_origin)), 1)
 
     def test_speed_alert_is_informational_with_10_min_cooldown_and_peak_update(self):
         self.link(self.first)

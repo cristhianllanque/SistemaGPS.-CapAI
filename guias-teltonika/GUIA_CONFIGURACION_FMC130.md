@@ -111,16 +111,19 @@ Configura **EXACTAMENTE LOS MISMOS VALORES** en las 3 columnas (`Home`, **`Roami
 
 ### Pestaña `Accelerometer Features` *(Detección de Choque/Caída y Remolque)*
 - **Crash Detection (Choque / Impacto — AVL ID `247`)**:
-  - `Priority`: **`High`** *(alerta instantánea en rojo/fucsia en CopAI)*
-  - `Threshold (g)`: **`3.0` a `4.0`** *(autos/camionetas: `3.5g`; motos: `2.5g`)*
-  - `Duration (ms)`: **`5`**
-  - `Crash Trace`: `Disable` *(ahorra megas del plan de 50 MB)*
+  - `Scenario Settings`: **`High Priority`**
+  - `Duration (ms)`: **`25` a `30`**
+  - `Threshold (mG)`: **`3800` a `4000`** *(autos/camionetas: `3800–4000 mG` = `3.8–4.0g`; motos: `3000 mG`. **NO usar `2500 mG`** porque salta con baches o al caminar con el equipo en la mano)*
+  - `Trace Filter`: `Disable`
+  - `Crash Trace`: **`Disable`** *(OBLIGATORIO: si se deja en `Trace Full`, el GPS dispara decenas de paquetes `AVL 247=4 / 257` seguidos y consume megas innecesarios)*
+  - `Crash Counter`: `Disable`
 - **Towing Detection (Remolque / Grúa — AVL ID `246`, usado por Modo Resguardo)**:
-  - `Priority`: **`Low`** *(o `High`)*
+  - `Scenario Settings`: **`Low Priority`** *(evita alertas innecesarias fuera de Modo Resguardo)*
   - `Activation Timeout (min)`: `1`
   - `Event Timeout (s)`: `5`
   - `Threshold (g)`: `0.22`
-  - `Angle (°)`: `1.5`
+  - `Angle (deg)`: **`2`** *(evita falsas alarmas por vibración de camiones cercanos)*
+  - `Output Control`: **`None`**
 
 ---
 

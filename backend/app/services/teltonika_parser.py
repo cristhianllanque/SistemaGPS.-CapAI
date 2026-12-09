@@ -201,12 +201,20 @@ class TeltonikaCodec8Parser:
             # Sensores de Modo Resguardo y Seguridad Activa (acelerómetro 3D + detección RF en Teltonika FMC920/FMC130):
             # - AVL ID 240: Movement (movimiento por acelerómetro)
             # - AVL ID 246: Towing Detection (remolque / inclinación / levante en moto o grúa)
-            # - AVL ID 247: Crash Detection (choque fuerte / caída en moto: 1..6 = impacto detectado)
+            # - AVL ID 247: Crash Detection (1 = choque real calibrado, 6 = choque real sin calibrar;
+            #   2/3/4/5 y presencia de AVL 257 son paquetes de "Crash Trace" que NO son nuevos choques)
             # - AVL ID 249: Jamming Detection (inhibidor de señal GSM/GNSS)
             movimiento_sensor = bool(io_dict[240]) if 240 in io_dict else (io_event_id == 240)
             remolque_towing = bool(io_dict[246]) if 246 in io_dict else (io_event_id == 246)
             crash_val = io_dict.get(247)
-            crash_detectado = (isinstance(crash_val, (int, float)) and crash_val > 0) or (io_event_id == 247)
+            is_crash_trace_chunk = (257 in io_dict) or (isinstance(crash_val, (int, float)) and int(crash_val) in (2, 3, 4, 5))
+            crash_detectado = (
+                not is_crash_trace_chunk
+                and (
+                    (isinstance(crash_val, (int, float)) and int(crash_val) in (1, 6))
+                    or (io_event_id == 247 and crash_val is None)
+                )
+            )
             jamming_detectado = bool(io_dict[249]) if 249 in io_dict else (io_event_id == 249)
 
             record = {

@@ -506,19 +506,35 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
                     )
 
             # 5. Detección de Choque / Caída (Teltonika Crash Detection - AVL ID 247)
+            # Solo acepta impacto real (AVL 247 en {1, 6}) y descarta paquetes de Crash Trace (247 en {2,3,4,5} o AVL 257).
+            # Incluye cooldown de 3 minutos (incluso si ya fue atendida o marcada como falsa alarma) para evitar bucles.
             crash_val = io_dict.get(247)
-            is_crash = bool(r.get("crash_detectado")) or (isinstance(crash_val, (int, float)) and crash_val > 0)
+            is_crash_trace_chunk = (257 in io_dict) or (isinstance(crash_val, (int, float)) and int(crash_val) in (2, 3, 4, 5))
+            is_crash = (
+                not is_crash_trace_chunk
+                and (
+                    bool(r.get("crash_detectado"))
+                    or (isinstance(crash_val, (int, float)) and int(crash_val) in (1, 6))
+                )
+            )
             if is_crash:
-                existing_crash = db.query(models.AlertaPanico).filter(
+                crash_cooldown_cutoff = ts - timedelta(minutes=3)
+                recent_crash = db.query(models.AlertaPanico).filter(
+                    models.AlertaPanico.vehiculo_id == vehiculo_id,
+                    models.AlertaPanico.tipo == "choque",
+                    models.AlertaPanico.fecha_hora >= crash_cooldown_cutoff,
+                ).order_by(models.AlertaPanico.fecha_hora.desc()).first()
+                existing_pending_crash = db.query(models.AlertaPanico).filter(
                     models.AlertaPanico.vehiculo_id == vehiculo_id,
                     models.AlertaPanico.estado == "pendiente",
                     models.AlertaPanico.tipo == "choque",
                 ).order_by(models.AlertaPanico.fecha_hora.desc()).first()
-                crash_obs = (
-                    f"Impacto fuerte / posible choque o caída detectado por acelerómetro GPS "
-                    f"(velocidad al impacto: {curr_speed} km/h)."
-                )
-                if not existing_crash:
+
+                if not recent_crash and not existing_pending_crash:
+                    crash_obs = (
+                        f"Impacto fuerte / posible choque o caída detectado por acelerómetro GPS "
+                        f"(velocidad al impacto: {curr_speed} km/h)."
+                    )
                     alerta_crash = models.AlertaPanico(
                         vehiculo_id=vehiculo_id,
                         latitud=alert_lat,
@@ -538,18 +554,11 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
                         "longitud": alert_lng,
                         "detalle": crash_obs,
                     }
-                else:
-                    existing_crash.latitud = alert_lat
-                    existing_crash.longitud = alert_lng
-                    existing_crash.velocidad = curr_speed
-                    existing_crash.fecha_hora = ts
-                    crash_alert_info = {
-                        "alerta_id": existing_crash.id,
-                        "velocidad": curr_speed,
-                        "latitud": alert_lat,
-                        "longitud": alert_lng,
-                        "detalle": crash_obs,
-                    }
+                elif existing_pending_crash:
+                    # Ya existe una alerta pendiente: actualizar posición silenciosamente sin disparar bucle de sirena
+                    existing_pending_crash.latitud = alert_lat
+                    existing_pending_crash.longitud = alert_lng
+                    existing_pending_crash.velocidad = curr_speed
 
             # 6. Anti-Jammer RF 24/7 por defecto (Teltonika Network Jamming - AVL ID 249 == 1)
             # Funciona siempre sin necesidad de activar el escudo y sin duplicarse; notifica a la cuenta dueña del vehículo.
