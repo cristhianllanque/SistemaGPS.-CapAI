@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { Component, useEffect, useRef } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import Login from './components/Login';
 import Layout from './components/Layout';
@@ -187,40 +187,77 @@ function ProtectedRoute({ children }) {
   return children;
 }
 
+class AppErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false };
+  }
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  componentDidCatch(error) {
+    console.error('[COPAI UI Recovery]', error);
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-6">
+          <div className="max-w-sm w-full bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center shadow-2xl space-y-4">
+            <h2 className="text-lg font-extrabold">Actualización en curso</h2>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Ocurrió un inconveniente temporal al cargar la interfaz. Toca el botón para recargar de inmediato.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold cursor-pointer"
+            >
+              Recargar COPAI
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 function App() {
   return (
-    <Router>
-      <AndroidSafeAreaSync />
-      <AutoVersionUpdater />
-      <Routes>
-        <Route path="/login" element={<Login />} />
-        <Route path="/privacidad" element={<PrivacyPolicy />} />
-        <Route path="/reset-password" element={<ResetPassword />} />
-        <Route path="/" element={
-          <ProtectedRoute>
-            <Layout />
-          </ProtectedRoute>
-        }>
-          <Route index element={<DashboardHome />} />
-          <Route path="dashboard" element={<DashboardHome />} />
-          <Route path="distribuidores" element={<DistribuidoresPage />} />
-          <Route path="empresas" element={<CompaniesPage />} />
-          <Route path="particulares" element={<ParticularesPage />} />
-          <Route path="dispositivos" element={<DevicesPage />} />
-          <Route path="vehiculos" element={<VehiclesPage />} />
-          <Route path="conductores" element={<DriversPage />} />
-          <Route path="vinculacion" element={<LinkingPage />} />
-          <Route path="monitoreo" element={<MonitoringPage />} />
-          <Route path="historial-rutas" element={<HistorialRutas />} />
-          <Route path="alertas" element={<AlertsPage />} />
-          <Route path="reportes" element={<Reportes />} />
-          <Route path="usuarios" element={<UsersPage />} />
-          <Route path="perfil" element={<ProfilePage />} />
-          <Route path="*" element={<DashboardHome />} />
-        </Route>
-        <Route path="*" element={<Navigate to="/dashboard" replace />} />
-      </Routes>
-    </Router>
+    <AppErrorBoundary>
+      <Router>
+        <AndroidSafeAreaSync />
+        <AutoVersionUpdater />
+        <Routes>
+          <Route path="/login" element={<Login />} />
+          <Route path="/privacidad" element={<PrivacyPolicy />} />
+          <Route path="/reset-password" element={<ResetPassword />} />
+          <Route path="/" element={
+            <ProtectedRoute>
+              <Layout />
+            </ProtectedRoute>
+          }>
+            <Route index element={<DashboardHome />} />
+            <Route path="dashboard" element={<DashboardHome />} />
+            <Route path="distribuidores" element={<DistribuidoresPage />} />
+            <Route path="empresas" element={<CompaniesPage />} />
+            <Route path="particulares" element={<ParticularesPage />} />
+            <Route path="dispositivos" element={<DevicesPage />} />
+            <Route path="vehiculos" element={<VehiclesPage />} />
+            <Route path="conductores" element={<DriversPage />} />
+            <Route path="vinculacion" element={<LinkingPage />} />
+            <Route path="monitoreo" element={<MonitoringPage />} />
+            <Route path="historial-rutas" element={<HistorialRutas />} />
+            <Route path="alertas" element={<AlertsPage />} />
+            <Route path="reportes" element={<Reportes />} />
+            <Route path="usuarios" element={<UsersPage />} />
+            <Route path="perfil" element={<ProfilePage />} />
+            <Route path="*" element={<DashboardHome />} />
+          </Route>
+          <Route path="*" element={<Navigate to="/dashboard" replace />} />
+        </Routes>
+      </Router>
+    </AppErrorBoundary>
   );
 }
 

@@ -114,7 +114,7 @@ export default function Layout() {
   const [trackingMuted, setTrackingMuted] = useState(false);
   const [ignitionNotice, setIgnitionNotice] = useState(null);
   const [ignitionActionBusy, setIgnitionActionBusy] = useState(null);
-  const ignitionDismissedAtRef = React.useRef(new Map());
+  const ignitionDismissedAtRef = React.useRef({});
   const [speedNotice, setSpeedNotice] = useState(null);
   const speedNoticeTimerRef = React.useRef(null);
   const dismissedAlertIdsRef = React.useRef(new Set());
@@ -127,7 +127,7 @@ export default function Layout() {
     if (!notice?.vehiculo_id) return;
     const vid = Number(notice.vehiculo_id);
     if (!force) {
-      const dismissedAt = ignitionDismissedAtRef.current.get(vid);
+      const dismissedAt = ignitionDismissedAtRef.current[vid];
       if (dismissedAt && Date.now() - dismissedAt < 20000) {
         return;
       }
@@ -1488,7 +1488,7 @@ export default function Layout() {
                   const vId = ignitionNotice.vehiculo_id;
                   const placa = ignitionNotice.placa;
                   setIgnitionActionBusy('yes');
-                  ignitionDismissedAtRef.current.set(Number(vId), Date.now());
+                  ignitionDismissedAtRef.current[Number(vId)] = Date.now();
                   siren.stop();
                   try {
                     const activeTok = localStorage.getItem('token');
@@ -1523,7 +1523,7 @@ export default function Layout() {
                   const vId = ignitionNotice.vehiculo_id;
                   const placa = ignitionNotice.placa;
                   setIgnitionActionBusy('no');
-                  ignitionDismissedAtRef.current.set(Number(vId), Date.now());
+                  ignitionDismissedAtRef.current[Number(vId)] = Date.now();
                   siren.stop();
                   try {
                     const activeTok = localStorage.getItem('token');
