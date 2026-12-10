@@ -190,16 +190,52 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
             ).order_by(models.LecturaGPS.timestamp.desc()).first()
             if last_db_pos:
                 last_valid_lat, last_valid_lng = last_db_pos[0], last_db_pos[1]
-        for r in records:
-            ts = r["timestamp"]
+        # Identificar el último índice del lote que tiene posición GPS válida antigua (caché flash)
+        # para distinguir entre registros históricos viejos sin fix y paquetes EN VIVO bajo techo con reloj RTC desincronizado.
+        last_old_valid_idx = -1
+        for idx_chk, rec_chk in enumerate(records):
+            ts_chk = rec_chk.get("timestamp")
+            if ts_chk is not None and ts_chk.tzinfo is not None:
+                ts_chk = ts_chk.astimezone(timezone.utc).replace(tzinfo=None)
+            pos_chk = (
+                rec_chk.get("satellites", 0) > 0
+                and -90 <= rec_chk.get("latitude", 0) <= 90 and -180 <= rec_chk.get("longitude", 0) <= 180
+                and (rec_chk.get("latitude", 0) != 0 or rec_chk.get("longitude", 0) != 0)
+            )
+            if pos_chk and ts_chk is not None and (now_utc - ts_chk).total_seconds() > 600:
+                last_old_valid_idx = idx_chk
+
+        live_received_lecturas = []
+        for idx, r in enumerate(records):
+            raw_ts = r["timestamp"]
+            ts = raw_ts
             if ts is not None and ts.tzinfo is not None:
                 ts = ts.astimezone(timezone.utc).replace(tzinfo=None)
-            # After a reassignment we cannot attribute records captured before it or
-            # records whose device clock cannot establish which assignment owned them.
+
+            posicion_valida = (
+                r.get("satellites", 0) > 0
+                and -90 <= r["latitude"] <= 90 and -180 <= r["longitude"] <= 180
+                and (r["latitude"] != 0 or r["longitude"] != 0)
+            )
+
+            # Si es un paquete EN VIVO bajo techo (0 satélites / sin fix) que no está enterrado en medio
+            # de una descarga antigua de memoria flash, y su reloj RTC está desincronizado (> 5 min de desfase
+            # o año < 2025, típico cuando el equipo estuvo apagado días/semanas sin fix GNSS aún),
+            # normalizamos su timestamp a now_utc para reflejar de inmediato Motor ON/OFF y voltaje reales.
+            is_live_no_fix = (not posicion_valida) and (idx > last_old_valid_idx)
+            if is_live_no_fix and (ts is None or ts.year < 2025 or abs((now_utc - ts).total_seconds()) > 300):
+                ts = now_utc
+
+            # Tras una reasignación de GPS no atribuimos registros históricos capturados antes de la asignación.
             if vehiculo.gps_asignado_at and (ts is None or ts < vehiculo.gps_asignado_at):
                 continue
             if ts is None or ts.year < 2025:
                 ts = now_utc
+
+            # Un paquete con más de 10 minutos de antigüedad es memoria flash histórica (caché de días/meses atrás):
+            # se guarda en lecturas_gps para preservar el Historial de Rutas, pero JAMÁS dispara alertas en vivo
+            # ni sobreescribe el estado actual (Motor ON/OFF) con datos viejos.
+            is_historical_buffered = (now_utc - ts).total_seconds() > 600
 
             bateria_ext_v = r.get('bateria_ext')
             bateria_int_v = r.get('bateria_int')
@@ -210,11 +246,6 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
             raw_panic = bool(r.get('boton_panico')) or (is_5pin_920_model and bool(r.get('boton_panico_ain1')))
             is_panic_triggered = raw_panic and has_panic_button_enabled
 
-            posicion_valida = (
-                r.get("satellites", 0) > 0
-                and -90 <= r["latitude"] <= 90 and -180 <= r["longitude"] <= 180
-                and (r["latitude"] != 0 or r["longitude"] != 0)
-            )
             if posicion_valida:
                 last_valid_lat = r["latitude"]
                 last_valid_lng = r["longitude"]
@@ -234,7 +265,13 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
             )
             if posicion_valida:
                 db.add(lectura)
-            received_lecturas.append((lectura, posicion_valida))
+            received_lecturas.append((lectura, posicion_valida, is_historical_buffered))
+            if not is_historical_buffered:
+                live_received_lecturas.append((lectura, posicion_valida))
+
+            # Los registros históricos recuperados de memoria flash (> 10 min de antigüedad) NO disparan alertas en vivo
+            if is_historical_buffered:
+                continue
             
             # 1. Panic button check (respeta si el dispositivo tiene habilitado botón de pánico)
             if is_panic_triggered:
@@ -625,15 +662,15 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
             "resguardo_ignition_notice": resguardo_ignition_notice,
             "lectura": None,
         }
-        if received_lecturas:
-            # Always use the chronologically newest record for live telemetry (ignition, voltages, speed),
-            # while taking coordinates from the newest record in the batch that had a valid satellite fix.
-            l = max(received_lecturas, key=lambda item: item[0].timestamp)[0]
-            valid_pos_records = [item[0] for item in received_lecturas if item[1]]
+        if live_received_lecturas:
+            # Usar siempre el registro EN VIVO más reciente para ignición, voltajes y velocidad,
+            # tomando coordenadas del registro válido más reciente (sin pisar con historial viejo de caché).
+            l = max(live_received_lecturas, key=lambda item: item[0].timestamp)[0]
+            valid_pos_records = [item[0] for item in live_received_lecturas if item[1]]
             pos_lec = max(valid_pos_records, key=lambda item: item.timestamp) if valid_pos_records else None
             had_power_in_batch = any(
                 (item[0].bateria_ext is not None and item[0].bateria_ext >= 9.0)
-                for item in received_lecturas
+                for item in live_received_lecturas
             )
             prev_had_power = bool((LATEST_LIVE_TELEMETRY.get((vehiculo_id, dispositivo_id)) or {}).get("had_normal_power"))
             now_has_power = (l.bateria_ext is not None and l.bateria_ext >= 9.0) or (
@@ -649,7 +686,7 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
                 "bateria_int": l.bateria_int,
                 "bateria_porcentaje": l.bateria_porcentaje,
                 "sabotaje": has_pending_sab and (l.bateria_ext is None or l.bateria_ext < 7.0),
-                "online": abs((now_utc - l.timestamp).total_seconds()) <= 900,
+                "online": True,
                 "timestamp": l.timestamp.isoformat() + 'Z',
             }
             LATEST_LIVE_TELEMETRY[(vehiculo_id, dispositivo_id)] = {
@@ -662,7 +699,27 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
                 "bateria_int": l.bateria_int,
                 "bateria_porcentaje": l.bateria_porcentaje,
                 "timestamp_dt": l.timestamp,
+                "received_at": now_utc,
                 "had_normal_power": now_has_power,
+            }
+        elif received_lecturas and (vehiculo_id, dispositivo_id) not in LATEST_LIVE_TELEMETRY:
+            # Si el lote trajo SOLO registros históricos viejos (memoria flash) y no existe estado vivo más nuevo,
+            # devolvemos el último registro histórico sin marcarlo online ni sobreescribir estado vivo.
+            l = max(received_lecturas, key=lambda item: item[0].timestamp)[0]
+            valid_pos_records = [item[0] for item in received_lecturas if item[1]]
+            pos_lec = max(valid_pos_records, key=lambda item: item.timestamp) if valid_pos_records else None
+            result["lectura"] = {
+                "latitud": pos_lec.latitud if pos_lec is not None else None,
+                "longitud": pos_lec.longitud if pos_lec is not None else None,
+                "velocidad": l.velocidad or 0,
+                "ignicion": False,
+                "boton_panico": False,
+                "bateria_ext": l.bateria_ext,
+                "bateria_int": l.bateria_int,
+                "bateria_porcentaje": l.bateria_porcentaje,
+                "sabotaje": has_pending_sab and (l.bateria_ext is None or l.bateria_ext < 7.0),
+                "online": abs((now_utc - l.timestamp).total_seconds()) <= 900,
+                "timestamp": l.timestamp.isoformat() + 'Z',
             }
         db.commit()
         return result

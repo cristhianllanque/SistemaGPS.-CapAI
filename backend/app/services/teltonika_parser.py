@@ -240,7 +240,10 @@ class TeltonikaCodec8Parser:
                 'bateria_porcentaje': int(io_dict[113]) if 113 in io_dict else (calculate_liion_battery_percentage(io_dict[67]) if 67 in io_dict and io_dict[67] > 0 else None),
                 'io_dict': io_dict
             }
-            print(f"DEBUG IO DICT: {io_dict}", flush=True)
+            print(
+                f"DEBUG AVL: ts={timestamp.isoformat()} sats={satellites} spd={speed} ign={record['ignicion']} io={io_dict}",
+                flush=True,
+            )
             records.append(record)
             
         number_of_data2 = data[offset]

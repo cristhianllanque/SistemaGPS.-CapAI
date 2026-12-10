@@ -89,7 +89,12 @@ def _vehiculos_con_telemetria(query, db: Session, user_id: Optional[int] = None)
                     live_mem = candidate
 
         if last:
-            use_live = bool(live_mem and live_mem["timestamp_dt"] >= last.timestamp)
+            live_received_recent = bool(
+                live_mem
+                and live_mem.get("received_at")
+                and abs((now - live_mem["received_at"]).total_seconds()) <= 900
+            )
+            use_live = bool(live_mem and (live_received_recent or live_mem["timestamp_dt"] >= last.timestamp))
             eff_ts = live_mem["timestamp_dt"] if use_live else last.timestamp
             eff_vel = live_mem["velocidad"] if use_live else (last.velocidad or 0)
             eff_ign = live_mem["ignicion"] if use_live else bool(last.ignicion)
@@ -101,7 +106,7 @@ def _vehiculos_con_telemetria(query, db: Session, user_id: Optional[int] = None)
             online = demo or bool(
                 vehicle.activo and vehicle.dispositivo and vehicle.dispositivo.activo
                 and (vehicle.gps_asignado_at is None or eff_ts >= vehicle.gps_asignado_at.replace(microsecond=0))
-                and abs((now - eff_ts).total_seconds()) <= 900
+                and (live_received_recent or abs((now - eff_ts).total_seconds()) <= 900)
             )
             data.ultima_lectura = schemas.LecturaGPSBase(
                 latitud=last.latitud, longitud=last.longitud, timestamp=now if demo else eff_ts,
@@ -115,9 +120,13 @@ def _vehiculos_con_telemetria(query, db: Session, user_id: Optional[int] = None)
         elif live_mem:
             eff_ts = live_mem["timestamp_dt"]
             eff_bat_ext = live_mem.get("bateria_ext")
+            live_received_recent = bool(
+                live_mem.get("received_at")
+                and abs((now - live_mem["received_at"]).total_seconds()) <= 900
+            )
             online = bool(
                 vehicle.activo and vehicle.dispositivo and vehicle.dispositivo.activo
-                and abs((now - eff_ts).total_seconds()) <= 900
+                and (live_received_recent or abs((now - eff_ts).total_seconds()) <= 900)
             )
             data.ultima_lectura = schemas.LecturaGPSBase(
                 latitud=live_mem.get("latitud"),

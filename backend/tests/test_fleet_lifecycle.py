@@ -949,3 +949,52 @@ class TestFleetLifecycle(unittest.TestCase):
         self.db.refresh(client_ivan_user)
         self.assertFalse(is_user_access_allowed(user_ivan))
         self.assertFalse(is_user_access_allowed(client_ivan_user))
+
+    def test_buffered_old_cache_skips_live_alerts_and_indoor_unsynced_rtc_shows_motor_on(self):
+        self.link(self.first)
+        # Simular asignación antigua (sin restricción gps_asignado_at) como en equipos existentes
+        self.first.gps_asignado_at = None
+        self.origin.limite_velocidad = 20
+        self.db.commit()
+
+        now = datetime.utcnow()
+        month_ago = now - timedelta(days=32)
+
+        # 1) Descarga de caché flash de hace 1 mes con exceso de velocidad, sabotaje y choque ->
+        #    DEBE guardar historial en lecturas_gps pero JAMÁS disparar alertas en vivo hoy.
+        old_cached = self.record(month_ago, satellites=10, latitude=-15.4814, longitude=-70.1368)
+        old_cached["speed"] = 55
+        old_cached["ignicion"] = False
+        old_cached["bateria_ext"] = 0.0
+        old_cached["unplug_sabotaje"] = True
+        old_cached["crash_detectado"] = True
+        old_cached["io_dict"] = {239: 0, 66: 0, 252: 1, 247: 1}
+        res_old = tcp_listener.save_records_to_db(self.device_id, self.imei, [old_cached])
+
+        self.assertIsNone(res_old["speed_alert_info"])
+        self.assertIsNone(res_old["sabotage_alert_info"])
+        self.assertIsNone(res_old["crash_alert_info"])
+        self.assertEqual(self.db.query(models.AlertaPanico).filter_by(vehiculo_id=self.first.id).count(), 0)
+        self.assertEqual(self.db.query(models.LecturaGPS).filter_by(vehiculo_id=self.first.id).count(), 1)
+
+        # 2) Paquete EN VIVO bajo techo (0 satélites, sin fix) con reloj RTC desincronizado (ej. año 2025 o 2003)
+        #    y motor ENCENDIDO (ignicion=True, bateria_ext=12.03V) -> debe reflejar Motor ON y Online de inmediato
+        #    conservando las últimas coordenadas válidas (-15.4814, -70.1368).
+        unsynced_indoor = self.record(datetime(2025, 3, 15, 12, 0, 0), satellites=0, latitude=0.0, longitude=0.0)
+        unsynced_indoor["ignicion"] = True
+        unsynced_indoor["bateria_ext"] = 12.03
+        unsynced_indoor["io_dict"] = {239: 1, 1: 1, 66: 12030, 69: 2}
+        res_live = tcp_listener.save_records_to_db(self.device_id, self.imei, [unsynced_indoor])
+
+        self.assertIsNotNone(res_live["lectura"])
+        self.assertTrue(res_live["lectura"]["online"])
+        self.assertTrue(res_live["lectura"]["ignicion"])
+        self.assertAlmostEqual(res_live["lectura"]["bateria_ext"], 12.03, places=2)
+
+        fleet = vehiculos.list_vehiculos(None, None, None, self.db, self.admin)
+        v_out = next(v for v in fleet if v.id == self.first.id)
+        self.assertTrue(v_out.ultima_lectura.online)
+        self.assertTrue(v_out.ultima_lectura.ignicion)
+        self.assertAlmostEqual(v_out.ultima_lectura.bateria_ext, 12.03, places=2)
+        self.assertAlmostEqual(v_out.ultima_lectura.latitud, -15.4814, places=4)
+        self.assertAlmostEqual(v_out.ultima_lectura.longitud, -70.1368, places=4)
