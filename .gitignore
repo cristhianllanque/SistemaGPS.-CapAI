@@ -56,3 +56,9 @@ vid-img-copai/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Documentación privada de operaciones, servidor e instalación (NUNCA subir a GitHub)
+guias-teltonika/GUIA_PROYECTO.md
+guias-teltonika/guia-electricista/
+sitio-web-copai/
+IMG-sitio-web-catalogo/

@@ -757,6 +757,13 @@ def controlar_motor_remoto(
     comando_str = "setdigout 1" if is_cut else "setdigout 0"
     accion_db = "apagar_motor" if is_cut else "encender_motor"
 
+    # Reemplazar comandos de motor pendientes anteriores del mismo GPS para evitar ejecutar órdenes obsoletas al reconectar
+    db.query(models.ComandoGPS).filter(
+        models.ComandoGPS.dispositivo_id == vehiculo.dispositivo_id,
+        models.ComandoGPS.estado == "pendiente",
+        models.ComandoGPS.accion.in_(["apagar_motor", "encender_motor"]),
+    ).update({"estado": "reemplazado"}, synchronize_session=False)
+
     cmd_row = models.ComandoGPS(
         vehiculo_id=vehiculo.id,
         dispositivo_id=vehiculo.dispositivo_id,

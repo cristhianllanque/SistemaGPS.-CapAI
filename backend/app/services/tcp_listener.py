@@ -712,17 +712,6 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
         ACTIVE_TCP_WRITERS[imei] = (writer, asyncio.get_running_loop())
         manager.notify_sync(owner_id, {"type": "entity_updated", "entity": "dispositivos", "dispositivo_id": dispositivo_id})
 
-        # Despachar de inmediato cualquier comando Codec 12 en cola (ej. corte/restauración motor pendiente)
-        queued_cmds = await run_in_thread(_get_pending_commands_for_device, dispositivo_id)
-        for _cmd_id, cmd_str in queued_cmds:
-            try:
-                pkt = TeltonikaCodec8Parser.encode_codec12_command(cmd_str)
-                writer.write(pkt)
-                await writer.drain()
-                print(f"[TCP CODEC12] Comando en cola enviado a IMEI {imei}: {cmd_str}", flush=True)
-            except Exception as exc:
-                print(f"[TCP CODEC12 WARN] No se pudo enviar cola a {imei}: {exc}", flush=True)
-
         # 2. Receive AVL Data Loop with Streaming Buffer & Framing
         buffer = bytearray()
         
@@ -794,6 +783,18 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
                         return
                     writer.write(TeltonikaCodec8Parser.generate_ack(len(records)))
                     await writer.drain()
+
+                    # Despachar comandos Codec 12 en cola justo después del AVL ACK (ventana abierta garantizada en FMC130/FMC920)
+                    queued_cmds = await run_in_thread(_get_pending_commands_for_device, dispositivo_id)
+                    for _cmd_id, cmd_str in queued_cmds:
+                        try:
+                            pkt = TeltonikaCodec8Parser.encode_codec12_command(cmd_str)
+                            writer.write(pkt)
+                            await writer.drain()
+                            print(f"[TCP CODEC12] Comando en cola enviado tras AVL ACK a IMEI {imei}: {cmd_str}", flush=True)
+                        except Exception as exc:
+                            print(f"[TCP CODEC12 WARN] No se pudo enviar cola a {imei}: {exc}", flush=True)
+
                     empresa_id = update["empresa_id"]
                     vehiculo_id = update["vehiculo_id"]
                     latest_record = update["lectura"]

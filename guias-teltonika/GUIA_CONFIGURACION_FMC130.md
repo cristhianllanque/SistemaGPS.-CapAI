@@ -10,18 +10,18 @@
 
 | Cable FMC130 | Función | Dónde se conecta en el vehículo |
 |---|---|---|
-| **Rojo (+12V / +24V)** | Alimentación permanente | Positivo directo de batería (`+12V` constante, con fusible) |
-| **Negro (GND)** | Tierra / Negativo | Chasis metálico o negativo de batería |
-| **Amarillo (`DIN1`)** | Ignición (Motor ON/OFF) | Cable de contacto/accesorios (`+12V` solo cuando gira la llave) |
-| **Gris (`DIN2`)** | Botón de Pánico (SOS) *(opcional)* | Pulsador conectado a `+12V` (cuando se presiona entra `+12V` a `DIN2`) |
-| **Blanco (`DOUT1`)** | Corte de Motor Remoto *(opcional)* | **Pin `86`** del relé automotriz 12V (5 pines) — *ver esquema abajo* |
+| **Rojo (`Pin 1` · +12V / +24V)** | Alimentación permanente | Positivo directo de batería (`+12V` constante, con fusible 3A–5A) |
+| **Negro (`Pin 7` · GND)** | Tierra / Negativo | Chasis metálico limpio o negativo de batería |
+| **Amarillo (`Pin 5` · `DIN1`)** | Ignición (Motor ON/OFF) | Cable de contacto/accesorios (`+12V` solo cuando gira la llave) |
+| **Verde / Gris (`Pin 4` · `DIN2`)** | Botón de Pánico (SOS) *(opcional)* | Pulsador conectado según modo `DIN2` en `System` (verificar etiqueta `2×6` del equipo) |
+| **Naranja-Rojo / Blanco (`Pin 8` · `DOUT1`)** | Corte de Motor Remoto *(opcional)* | **Pin `86`** del relé automotriz 12V/24V (5 pines) — *verificar `DOUT1` en etiqueta `2×6` del arnés* |
 
 ### Esquema Seguro del Relé de Corte de Motor (Modo NC — Normalmente Cerrado)
-> ⚠️ **Importante para el electricista:** `DOUT1` (cable blanco) **NO bota +12V**; cuando recibe `setdigout 1` conmuta a **NEGATIVO (GND)**. Usar siempre pines **`30` y `87a` (NC)** para que si se daña o desconecta el GPS, el carro **nunca se apague solo**.
+> ⚠️ **Importante para el electricista:** `DOUT1` **NO bota +12V**; cuando recibe `setdigout 1` conmuta a **NEGATIVO (GND)** (open-collector máx. `0.5A`). Usar siempre pines **`30` y `87a` (NC)** para que si se daña o desconecta el GPS, el carro **nunca se apague solo**. Ver guía completa en [`guia-electricista/GUIA_INSTALACION_ELECTRICISTA.md`](./guia-electricista/GUIA_INSTALACION_ELECTRICISTA.md).
 
-- **Pin `85` del relé** → `+12V` (positivo de contacto o batería).
-- **Pin `86` del relé** → **Cable Blanco (`DOUT1`)** del FMC130.
-- **Pines `30` y `87a` del relé** → Cortan en serie el cable de la **bomba de gasolina** (o alimentación de bobina/ignición).
+- **Pin `85` del relé** → `+12V` (positivo de contacto `ACC` o batería con fusible).
+- **Pin `86` del relé** → **Salida `DOUT1` (Pin `8`)** del FMC130.
+- **Pines `30` y `87a` del relé** → Cortan en serie el cable de la **bomba de combustible** (o relé de arranque).
 
 ---
 

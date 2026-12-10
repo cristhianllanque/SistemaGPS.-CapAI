@@ -766,6 +766,10 @@ class TestFleetLifecycle(unittest.TestCase):
         self.assertEqual(res_restore["comando"], "setdigout 0")
         cmds = vehiculos.listar_comandos_vehiculo(self.first.id, self.db, owner)
         self.assertEqual(len(cmds), 2)
+        self.assertEqual(cmds[0].comando, "setdigout 0")
+        self.assertEqual(cmds[0].estado, "pendiente")
+        self.assertEqual(cmds[1].comando, "setdigout 1")
+        self.assertEqual(cmds[1].estado, "reemplazado")
 
     def test_distribuidor_saas_full_isolation_and_stock_control(self):
         from fastapi import BackgroundTasks
