@@ -158,13 +158,7 @@ def list_vehiculos(
     if archivados:
         if current_user.rol not in ("superadmin", "distribuidor"):
             raise HTTPException(403, "Solo el administrador principal o distribuidor puede ver las bajas individuales.")
-        vehicle = models.Vehiculo
-        legacy_suffix = "-B" + cast(vehicle.id, String)
-        query = query.filter(
-            vehicle.activo.is_(False),
-            vehicle.baja_individual_at.is_not(None)
-            | (vehicle.empresa.has(activo=True) & ~vehicle.placa.endswith(legacy_suffix)),
-        )
+        query = query.filter(models.Vehiculo.activo.is_(False))
     else:
         query = query.filter(models.Vehiculo.activo.is_(True))
     allowed_ids = get_allowed_empresa_ids(db, current_user)
@@ -184,6 +178,17 @@ def list_vehiculos(
         query = query.filter(models.Vehiculo.estado == estado)
     if search:
         query = query.filter(models.Vehiculo.placa.contains(search))
+    if archivados:
+        # Filtrar en Python las bajas legadas de empresa ("-B<id>") para evitar conflictos de collation LIKE en MySQL 8
+        archived_rows = query.options(joinedload(models.Vehiculo.empresa)).order_by(models.Vehiculo.created_at.desc()).all()
+        valid_ids = [
+            v.id for v in archived_rows
+            if v.baja_individual_at is not None
+            or (bool(v.empresa and v.empresa.activo) and not (v.placa or "").endswith(f"-B{v.id}"))
+        ]
+        if not valid_ids:
+            return []
+        query = db.query(models.Vehiculo).filter(models.Vehiculo.id.in_(valid_ids))
     return _vehiculos_con_telemetria(query.order_by(models.Vehiculo.created_at.desc()), db, current_user.id)
 
 

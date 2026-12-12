@@ -268,6 +268,8 @@ def _send_fcm_push(fcm_token: str, title: str, body: str, url: str, tag: str) ->
     tag_l = (tag or "").lower()
     if "sabotage" in tag_l or "sabotaje" in tag_l:
         notif_color = "#EA580C"
+    elif "crash" in tag_l or "choque" in tag_l:
+        notif_color = "#C026D3"
     elif "speed" in tag_l or "velocidad" in tag_l:
         notif_color = "#EAB308"
     elif "resguardo" in tag_l or "jammer" in tag_l:

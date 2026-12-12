@@ -448,7 +448,7 @@ def test_push_notification(
     sent = send_web_push_sync(
         empresa_id=current_user.empresa_id,
         title="🔔 Alertas COPAI GPS Activas",
-        body="Tu teléfono sonará en tu bolsillo ante Botón de Pánico, Sabotaje o Exceso de Velocidad.",
+        body="Tu teléfono te avisará al instante ante Pánico SOS, Sabotaje, Choque, Anti-Jammer, Modo Resguardo y Velocidad.",
         url="/monitoreo",
         tag="copai-test-alert",
         target_user_id=current_user.id,

@@ -98,7 +98,7 @@ def send_welcome_email(
             f"¡Bienvenido a la red de Socios Distribuidores de <strong>Industrias Copai</strong>! "
             f"Tu panel exclusivo SaaS ha sido activado para <strong>{entidad_o_placa or 'tu organización'}</strong>. "
             f"Desde tu consola web y aplicación móvil podrás administrar tu stock de equipos GPS asignados, "
-            f"registrar tus propios clientes particulares y empresas, vincular unidades y monitorear en tiempo real."
+            f"registrar tus propios clientes particulares, vincular vehículos y monitorear en tiempo real."
         )
         btn_label = "🚀 Ingresar a Mi Panel Distribuidor"
     elif es_empresa and empresa_slug:
