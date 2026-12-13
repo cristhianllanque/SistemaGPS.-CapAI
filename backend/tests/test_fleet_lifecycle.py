@@ -998,3 +998,256 @@ class TestFleetLifecycle(unittest.TestCase):
         self.assertAlmostEqual(v_out.ultima_lectura.bateria_ext, 12.03, places=2)
         self.assertAlmostEqual(v_out.ultima_lectura.latitud, -15.4814, places=4)
         self.assertAlmostEqual(v_out.ultima_lectura.longitud, -70.1368, places=4)
+
+    def test_propietario_role_strict_vehicle_isolation_and_manager_notifications(self):
+        from fastapi import BackgroundTasks
+        from app.api import alertas, conductores, usuarios
+        from app.core import security
+        from app.services import push_service
+        from app.websockets.manager import manager
+
+        # Crear 2 vehículos adicionales en la misma empresa (V1 = self.first, V2, V3)
+        v1 = self.first
+        v2 = models.Vehiculo(empresa_id=self.origin.id, placa="OWN-002", padron="PAD-02")
+        v3 = models.Vehiculo(empresa_id=self.origin.id, placa="OWN-003", padron="PAD-03")
+        dev1 = self.device
+        dev1.tiene_corte_motor = True
+        dev1.estado = "instalado"
+        dev1.empresa_id = self.origin.id
+        dev2 = models.Dispositivo(imei="100000000000002", numero_serie="DEV2", modelo="FMC920", empresa_id=self.origin.id, estado="instalado", tiene_corte_motor=True)
+        dev3 = models.Dispositivo(imei="100000000000003", numero_serie="DEV3", modelo="FMC920", empresa_id=self.origin.id, estado="instalado", tiene_corte_motor=True)
+        self.db.add_all([v2, v3, dev2, dev3])
+        self.db.flush()
+        v1.dispositivo_id = dev1.id
+        v2.dispositivo_id = dev2.id
+        v3.dispositivo_id = dev3.id
+
+        # Crear Superadmin real en BD, Gerente y Operador de la empresa
+        super_user = models.Usuario(
+            nombre="Cristhian Super",
+            email="super@industriascopai.com",
+            password_hash=security.get_password_hash("Super123!"),
+            rol="superadmin",
+            activo=True,
+        )
+        gerente = models.Usuario(
+            nombre="Gerente Flota",
+            email="gerente@flota.com",
+            password_hash=security.get_password_hash("Gerente123!"),
+            rol="admin",
+            empresa_id=self.origin.id,
+            activo=True,
+        )
+        operador = models.Usuario(
+            nombre="Operador Flota",
+            email="operador@flota.com",
+            password_hash=security.get_password_hash("Operador123!"),
+            rol="operador",
+            empresa_id=self.origin.id,
+            activo=True,
+        )
+        self.db.add_all([super_user, gerente, operador])
+        self.db.commit()
+
+        # 1) El Gerente crea Propietario 1 (con 2 carros: V1 y V2) y Propietario 2 (con 1 carro: V3)
+        bg = BackgroundTasks()
+        with patch.object(usuarios, "send_welcome_email"):
+            prop1_out = usuarios.create_usuario(
+                schemas.UsuarioCreate(
+                    nombre="Juan Dueño 1",
+                    email="juan.dueno@gmail.com",
+                    password="Prop1Pass!",
+                    rol="propietario",
+                    empresa_id=self.origin.id,
+                    vehiculo_ids=[v1.id, v2.id],
+                ),
+                bg,
+                self.db,
+                gerente,
+            )
+            prop2_out = usuarios.create_usuario(
+                schemas.UsuarioCreate(
+                    nombre="Pedro Dueño 2",
+                    email="pedro.dueno@gmail.com",
+                    password="Prop2Pass!",
+                    rol="propietario",
+                    empresa_id=self.origin.id,
+                    vehiculo_ids=[v3.id],
+                ),
+                bg,
+                self.db,
+                gerente,
+            )
+
+        self.assertEqual(prop1_out.rol, "propietario")
+        self.assertEqual(sorted(prop1_out.vehiculo_ids), sorted([v1.id, v2.id]))
+        self.assertEqual(prop2_out.vehiculo_ids, [v3.id])
+
+        prop1 = self.db.query(models.Usuario).filter_by(id=prop1_out.id).first()
+        prop2 = self.db.query(models.Usuario).filter_by(id=prop2_out.id).first()
+
+        # 2) El Gerente sí lista a los propietarios en /api/usuarios/, mientras un propietario solo se ve a sí mismo
+        gerente_users = usuarios.list_usuarios(self.db, gerente)
+        self.assertIn(prop1.id, [u.id for u in gerente_users])
+        self.assertIn(prop2.id, [u.id for u in gerente_users])
+        prop1_users = usuarios.list_usuarios(self.db, prop1)
+        self.assertEqual([u.id for u in prop1_users], [prop1.id])
+
+        # 3) Aislamiento estricto en Vehículos, Historial, Dispositivos y Conductores
+        vehs_prop1 = vehiculos.list_vehiculos(None, None, None, self.db, prop1)
+        vehs_prop2 = vehiculos.list_vehiculos(None, None, None, self.db, prop2)
+        vehs_gerente = vehiculos.list_vehiculos(None, None, None, self.db, gerente)
+        self.assertEqual(sorted([v.placa for v in vehs_prop1]), sorted(["TST-001", "OWN-002"]))
+        self.assertEqual([v.placa for v in vehs_prop2], ["OWN-003"])
+        self.assertEqual(len(vehs_gerente), 3)
+
+        v1_gerente = next(v for v in vehs_gerente if v.id == v1.id)
+        self.assertIn("Juan Dueño 1", v1_gerente.propietarios_nombres)
+
+        # Prop1 intenta acceder al vehículo V3 (de Prop2) -> 403 en todo
+        with self.assertRaises(HTTPException) as ctx_v3:
+            vehiculos.get_vehiculo(v3.id, self.db, prop1)
+        self.assertEqual(ctx_v3.exception.status_code, 403)
+
+        with self.assertRaises(HTTPException) as ctx_h3:
+            vehiculos.get_historial(v3.id, "2026-01-01", "2026-12-31", db=self.db, current_user=prop1)
+        self.assertEqual(ctx_h3.exception.status_code, 403)
+
+        with self.assertRaises(HTTPException) as ctx_s3:
+            vehiculos.toggle_modo_resguardo(v3.id, schemas.VehiculoResguardoToggle(activo=True, radio_m=100), self.db, prop1)
+        self.assertEqual(ctx_s3.exception.status_code, 403)
+
+        with self.assertRaises(HTTPException) as ctx_m3:
+            vehiculos.controlar_motor_remoto(v3.id, schemas.MotorControlRequest(accion="apagar", password="Prop1Pass!"), self.db, prop1)
+        self.assertEqual(ctx_m3.exception.status_code, 403)
+
+        # Dispositivos y conductores disponibles filtrados
+        devs_prop1 = dispositivos.list_dispositivos(None, None, self.db, prop1)
+        self.assertEqual(sorted([d.id for d in devs_prop1]), sorted([dev1.id, dev2.id]))
+        self.assertEqual(conductores.list_conductores_disponibles(None, self.db, prop1), [])
+
+        # 4) Aislamiento estricto en Alertas y Reportes
+        now = datetime.utcnow()
+        a1 = models.AlertaPanico(vehiculo_id=v1.id, tipo="panico", estado="pendiente", latitud=-15.5, longitud=-70.1)
+        a3 = models.AlertaPanico(vehiculo_id=v3.id, tipo="panico", estado="pendiente", latitud=-15.5, longitud=-70.1)
+        self.db.add_all([a1, a3])
+        self.db.commit()
+
+        pend_prop1 = alertas.get_alertas_pendientes(db=self.db, current_user=prop1)
+        pend_prop2 = alertas.get_alertas_pendientes(db=self.db, current_user=prop2)
+        pend_gerente = alertas.get_alertas_pendientes(db=self.db, current_user=gerente)
+        self.assertEqual([a.vehiculo_id for a in pend_prop1], [v1.id])
+        self.assertEqual([a.vehiculo_id for a in pend_prop2], [v3.id])
+        self.assertEqual(len(pend_gerente), 2)
+
+        with self.assertRaises(HTTPException) as ctx_a3:
+            alertas.atender_alerta(a3.id, schemas.AlertaAtender(estado="atendida"), self.db, prop1)
+        self.assertEqual(ctx_a3.exception.status_code, 403)
+
+        rep_prop1 = reportes.get_reporte_consolidado(
+            fecha_inicio="2026-01-01",
+            fecha_fin="2026-12-31",
+            formato="json",
+            empresa_id=None,
+            db=self.db,
+            current_user=prop1,
+        )
+        self.assertEqual(sorted([r["Placa"] for r in rep_prop1["data"]]), sorted(["TST-001", "OWN-002"]))
+
+        # 5) Escudo (Modo Resguardo) del propietario: 100% individual + avisa SOLO a Gerente y Operador (NO a otros propietarios)
+        ws_calls = []
+        push_calls = []
+
+        def fake_notify_roles(emp_id, roles, payload, include_superadmin=False):
+            ws_calls.append((emp_id, tuple(sorted(roles)), include_superadmin, payload))
+
+        def fake_push_sync(*args, **kwargs):
+            push_calls.append(kwargs)
+
+        import threading
+        class ImmediateThread:
+            def __init__(self, target=None, args=(), kwargs=None, daemon=True):
+                self._target = target
+                self._args = args
+                self._kwargs = kwargs or {}
+            def start(self):
+                if self._target:
+                    self._target(*self._args, **self._kwargs)
+
+        with patch.object(manager, "notify_roles_sync", side_effect=fake_notify_roles), \
+             patch.object(push_service, "send_web_push_sync", side_effect=fake_push_sync), \
+             patch.object(threading, "Thread", ImmediateThread):
+            res_shield = vehiculos.toggle_modo_resguardo(
+                v1.id, schemas.VehiculoResguardoToggle(activo=True, radio_m=100), self.db, prop1
+            )
+            self.assertTrue(res_shield["modo_resguardo"])
+
+        # Verificar que el escudo de V1 NO se activó para Gerente ni Operador ni Prop2
+        gerente_v1 = next(v for v in vehiculos.list_vehiculos(None, None, None, self.db, gerente) if v.id == v1.id)
+        self.assertFalse(gerente_v1.modo_resguardo)
+        self.assertEqual(len(ws_calls), 1)
+        self.assertEqual(ws_calls[0][1], ("admin", "operador"))
+        self.assertFalse(ws_calls[0][2])  # include_superadmin=False para escudo
+        self.assertEqual(ws_calls[0][3]["subtype"], "resguardo_on")
+        self.assertEqual(push_calls[0]["allowed_roles"], {"admin", "operador"})
+        self.assertFalse(push_calls[0]["include_superadmins"])
+
+        # 6) Apagado de Motor por Propietario en V1 -> avisa a Superadmin + Gerente + Operador (NUNCA a otros propietarios)
+        ws_calls.clear()
+        push_calls.clear()
+        with patch.object(manager, "notify_roles_sync", side_effect=fake_notify_roles), \
+             patch.object(push_service, "send_web_push_sync", side_effect=fake_push_sync), \
+             patch.object(threading, "Thread", ImmediateThread):
+            cmd_out = vehiculos.controlar_motor_remoto(
+                v1.id, schemas.MotorControlRequest(accion="apagar", password="Prop1Pass!"), self.db, prop1
+            )
+            self.assertEqual(cmd_out["estado"], "pendiente")
+            self.assertEqual(cmd_out["comando"], "setdigout 1")
+
+        self.assertEqual(len(ws_calls), 1)
+        self.assertEqual(ws_calls[0][1], ("admin", "operador"))
+        self.assertTrue(ws_calls[0][2])  # include_superadmin=True para apagado de motor
+        self.assertEqual(ws_calls[0][3]["subtype"], "motor_cut")
+        self.assertEqual(push_calls[0]["allowed_roles"], {"admin", "operador"})
+        self.assertTrue(push_calls[0]["include_superadmins"])
+
+        # 7) Verificar filtrado real en push_service.send_web_push_sync (FCM/WebPush nunca cruza propietarios)
+        for usr, ep in [
+            (super_user, "fcm://token_super"),
+            (gerente, "fcm://token_gerente"),
+            (operador, "fcm://token_operador"),
+            (prop1, "fcm://token_prop1"),
+            (prop2, "fcm://token_prop2"),
+        ]:
+            self.db.add(models.PushSubscription(usuario_id=usr.id, endpoint=ep, p256dh="fcm", auth="fcm"))
+        self.db.commit()
+
+        delivered_tokens = []
+        session_factory = sessionmaker(bind=self.db.get_bind())
+        with patch.object(push_service, "SessionLocal", session_factory), \
+             patch.object(push_service, "_send_fcm_push", side_effect=lambda tok, *a, **kw: (delivered_tokens.append(tok) or True, False)):
+            # Alerta de V1: debe llegar a Gerente, Operador y Prop1 — JAMÁS a Prop2
+            push_service.send_web_push_sync(
+                empresa_id=self.origin.id,
+                title="SOS TST-001",
+                body="Alerta de pánico",
+                vehiculo_id=v1.id,
+            )
+            self.assertEqual(
+                sorted(delivered_tokens),
+                sorted(["token_gerente", "token_operador", "token_prop1"]),
+            )
+
+            # Aviso de corte de motor hecho por Prop1: debe llegar a Superadmin, Gerente y Operador — JAMÁS a Prop1 ni Prop2
+            delivered_tokens.clear()
+            push_service.send_web_push_sync(
+                empresa_id=self.origin.id,
+                title="Apagado de motor",
+                body="Juan Dueño 1 apagó TST-001",
+                allowed_roles={"admin", "operador"},
+                include_superadmins=True,
+            )
+            self.assertEqual(
+                sorted(delivered_tokens),
+                sorted(["token_super", "token_gerente", "token_operador"]),
+            )

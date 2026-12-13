@@ -95,6 +95,31 @@ def can_manage_empresa(db: Session, current_user: models.Usuario, empresa_id: Op
         return bool(emp and emp[0] == current_user.distribuidor_id)
     return current_user.empresa_id is not None and int(current_user.empresa_id) == int(empresa_id)
 
+
+def get_allowed_vehiculo_ids(db: Session, current_user: models.Usuario) -> Optional[set[int]]:
+    """
+    Control de acceso a nivel de vehículo para el rol 'propietario' (dueño individual dentro de una empresa):
+      - superadmin / distribuidor / admin / operador -> None (ven toda su empresa/alcance sin filtro individual)
+      - propietario -> conjunto de IDs de vehículos específicamente asignados en usuario_vehiculos
+    """
+    if current_user.rol != "propietario":
+        return None
+    rows = (
+        db.query(models.UsuarioVehiculo.vehiculo_id)
+        .filter(models.UsuarioVehiculo.usuario_id == current_user.id)
+        .all()
+    )
+    return {int(r[0]) for r in rows}
+
+
+def can_access_vehiculo(db: Session, current_user: models.Usuario, vehiculo: Optional[models.Vehiculo]) -> bool:
+    if vehiculo is None or not can_manage_empresa(db, current_user, vehiculo.empresa_id):
+        return False
+    if current_user.rol == "propietario":
+        allowed_vids = get_allowed_vehiculo_ids(db, current_user) or set()
+        return int(vehiculo.id) in allowed_vids
+    return True
+
 def get_current_user(db: Session = Depends(get_db), token: str = Depends(oauth2_scheme)):
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,

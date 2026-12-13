@@ -89,6 +89,7 @@ def send_welcome_email(
     """
     es_empresa = (tipo == "empresa")
     es_distribuidor = (tipo == "distribuidor")
+    es_propietario = (tipo == "propietario")
     
     if es_distribuidor:
         login_url = f"{settings.FRONTEND_URL}/login"
@@ -101,6 +102,22 @@ def send_welcome_email(
             f"registrar tus propios clientes particulares, vincular vehículos y monitorear en tiempo real."
         )
         btn_label = "🚀 Ingresar a Mi Panel Distribuidor"
+    elif es_propietario:
+        if empresa_slug and "industriascopai.com" in settings.FRONTEND_URL:
+            login_url = f"https://{empresa_slug}.industriascopai.com/login?login=true"
+        elif empresa_slug:
+            login_url = f"{settings.FRONTEND_URL}/login?empresa={empresa_slug}&login=true"
+        else:
+            login_url = f"{settings.FRONTEND_URL}/login"
+        subtitulo_tipo = f"Propietario de Unidad - {entidad_o_placa or 'Mi Vehículo'}"
+        detalle_label = "Unidad(es) Asignada(s):"
+        bienvenida_msg = (
+            f"Tu cuenta de <strong>Propietario de Unidad</strong> ha sido activada en <strong>Industrias Copai</strong>. "
+            f"Desde tu celular (Android / iPhone) o computadora podrás monitorear en vivo exclusivamente tu(s) vehículo(s) "
+            f"(<strong>{entidad_o_placa or 'asignado'}</strong>), revisar historial de rutas, activar tu Modo Resguardo "
+            f"y recibir alertas en tiempo real."
+        )
+        btn_label = "🚀 Monitorear Mi Vehículo"
     elif es_empresa and empresa_slug:
         if "industriascopai.com" in settings.FRONTEND_URL:
             login_url = f"https://{empresa_slug}.industriascopai.com/login?login=true"

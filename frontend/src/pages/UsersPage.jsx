@@ -3,7 +3,7 @@ import axios from 'axios';
 import {
   Users, Plus, Edit2, Shield, User, ToggleLeft, ToggleRight,
   AlertCircle, X, Check, Building2, Search, Globe, Lock,
-  CheckCircle2, AlertTriangle, RefreshCw, ExternalLink
+  CheckCircle2, AlertTriangle, RefreshCw, ExternalLink, Car
 } from 'lucide-react';
 import { API_BASE_URL as API } from '../config';
 import { useLiveSync } from '../utils/liveSync';
@@ -34,6 +34,11 @@ const ROLE_INFO = {
     sublabel: 'Monitoreo GPS en vivo, historial y atención de alertas',
     badgeClass: 'bg-emerald-100 text-emerald-800 border border-emerald-200',
   },
+  propietario: {
+    label: 'Propietario de Unidad',
+    sublabel: 'Ve y controla exclusivamente su(s) vehículo(s) asignado(s)',
+    badgeClass: 'bg-teal-100 text-teal-800 border border-teal-200',
+  },
 };
 
 const emptyForm = {
@@ -43,11 +48,13 @@ const emptyForm = {
   rol: 'admin',
   empresa_id: '',
   es_global: false,
+  vehiculo_ids: [],
 };
 
 export default function UsersPage() {
   const [usuarios, setUsuarios] = useState([]);
   const [empresas, setEmpresas] = useState([]);
+  const [vehiculosList, setVehiculosList] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState(null);
@@ -79,15 +86,19 @@ export default function UsersPage() {
   const fetchData = async (silent = false) => {
     try {
       if (!silent) setLoading(true);
-      const requests = [axios.get(`${API}/api/usuarios/`, { headers })];
+      const requests = [
+        axios.get(`${API}/api/usuarios/`, { headers }),
+        axios.get(`${API}/api/vehiculos/`, { headers }),
+      ];
       if (isSuperadmin) {
         requests.push(axios.get(`${API}/api/empresas/`, { headers }));
       } else if (isDistribuidor) {
         requests.push(axios.get(`${API}/api/empresas/`, { headers, params: { tipo: 'particular' } }));
       }
-      const [usrRes, empRes] = await Promise.all(requests);
-      setUsuarios(usrRes.data);
-      if (empRes) setEmpresas(empRes.data);
+      const [usrRes, vehRes, empRes] = await Promise.all(requests);
+      setUsuarios(usrRes.data || []);
+      setVehiculosList(vehRes.data || []);
+      if (empRes) setEmpresas(empRes.data || []);
     } catch (err) {
       console.error(err);
     } finally {
@@ -174,9 +185,10 @@ export default function UsersPage() {
       nombre: '',
       email: '',
       password: '',
-      rol: 'admin',
+      rol: isMultiClient ? 'admin' : 'propietario',
       empresa_id: defaultEmpresaId,
       es_global: false,
+      vehiculo_ids: [],
     });
     setError('');
     setShowModal(true);
@@ -194,6 +206,7 @@ export default function UsersPage() {
       rol: u.rol,
       empresa_id: u.empresa_id ? String(u.empresa_id) : '',
       es_global: u.rol === 'superadmin',
+      vehiculo_ids: Array.isArray(u.vehiculo_ids) ? u.vehiculo_ids.map(Number) : [],
     });
     setError('');
     setShowModal(true);
@@ -213,6 +226,10 @@ export default function UsersPage() {
     const rolFinal = (isSuperadmin && form.es_global) ? 'superadmin' : (form.rol === 'superadmin' ? 'admin' : form.rol);
     if (rolFinal !== 'superadmin' && isMultiClient && !form.empresa_id) {
       setError('Debes seleccionar a qué Empresa Cliente pertenecerá este usuario.');
+      return;
+    }
+    if (rolFinal === 'propietario' && (!form.vehiculo_ids || form.vehiculo_ids.length === 0)) {
+      setError('Debes seleccionar al menos 1 vehículo de la empresa para el Propietario de Unidad.');
       return;
     }
 
@@ -242,6 +259,7 @@ export default function UsersPage() {
         email: cleanEmail,
         rol: rolFinal,
         empresa_id: rolFinal === 'superadmin' ? null : (form.empresa_id ? parseInt(form.empresa_id, 10) : null),
+        vehiculo_ids: rolFinal === 'propietario' ? (form.vehiculo_ids || []).map(Number) : [],
       };
       if (form.password) {
         payload.password = form.password;
@@ -288,7 +306,10 @@ export default function UsersPage() {
     const matchText =
       u.nombre?.toLowerCase().includes(q) ||
       u.email?.toLowerCase().includes(q) ||
-      (u.empresa_nombre || 'Copai Central').toLowerCase().includes(q);
+      (u.empresa_nombre || 'Copai Central').toLowerCase().includes(q) ||
+      (u.vehiculos_asignados || []).some(
+        v => v.placa?.toLowerCase().includes(q) || v.padron?.toLowerCase().includes(q)
+      );
 
     const matchEmpresa =
       filterEmpresa === 'all'
@@ -305,6 +326,7 @@ export default function UsersPage() {
   const totalSuperadmins = usuarios.filter(u => u.rol === 'superadmin').length;
   const totalGerentes = usuarios.filter(u => u.rol === 'admin').length;
   const totalOperadores = usuarios.filter(u => u.rol === 'operador').length;
+  const totalPropietarios = usuarios.filter(u => u.rol === 'propietario').length;
 
   const isEditingProtectedSuperadmin =
     Boolean(editingId) && PROTECTED_SUPERADMINS.includes(editingOriginalEmail);
@@ -319,10 +341,10 @@ export default function UsersPage() {
             Gestión de Usuarios, Roles y Empresas
           </h1>
           <p className="text-slate-500 text-sm mt-1">
-            Controla qué rol cumple cada usuario (Superadmin, Gerente u Operador) y a qué empresa está vinculado.
+            Controla qué rol cumple cada usuario (Gerente, Operador o Propietario de Unidad) y qué vehículos puede monitorear.
           </p>
         </div>
-        {isMultiClient && (
+        {isAdmin && (
           <button
             onClick={openCreate}
             className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2.5 rounded-xl font-semibold transition-all shadow-sm cursor-pointer"
@@ -334,7 +356,7 @@ export default function UsersPage() {
 
       {/* Tarjetas Resumen por Rol */}
       {isSuperadmin && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex items-center justify-between">
             <div>
               <p className="text-xs font-bold uppercase tracking-wider text-purple-700">Superadmins Globales</p>
@@ -367,6 +389,17 @@ export default function UsersPage() {
               <User size={22} />
             </div>
           </div>
+
+          <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex items-center justify-between">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wider text-amber-700">Propietarios de Unidad</p>
+              <p className="text-2xl font-black text-slate-800 mt-0.5">{totalPropietarios}</p>
+              <p className="text-xs text-slate-500 mt-0.5">Acceso aislado a sus vehículos</p>
+            </div>
+            <div className="w-11 h-11 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
+              <Car size={22} />
+            </div>
+          </div>
         </div>
       )}
 
@@ -378,7 +411,7 @@ export default function UsersPage() {
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Buscar por nombre, correo o empresa..."
+            placeholder="Buscar por nombre, correo, empresa o placa..."
             className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
           />
         </div>
@@ -411,6 +444,7 @@ export default function UsersPage() {
             {isSuperadmin && <option value="superadmin">👑 Superadmin Global (Dueño)</option>}
             <option value="admin">🏢 Gerente de Empresa (Admin)</option>
             <option value="operador">🖥️ Operador de Monitoreo</option>
+            <option value="propietario">🚗 Propietario de Unidad</option>
           </select>
         </div>
       </div>
@@ -435,7 +469,7 @@ export default function UsersPage() {
                 <th className="text-left px-4 py-3 font-semibold text-slate-600">Empresa Asignada & Portal</th>
                 <th className="text-left px-4 py-3 font-semibold text-slate-600">Rol y Permisos</th>
                 <th className="text-left px-4 py-3 font-semibold text-slate-600">Estado</th>
-                {isMultiClient && (
+                {isAdmin && (
                   <th className="text-right px-4 py-3 font-semibold text-slate-600">Acciones</th>
                 )}
               </tr>
@@ -443,14 +477,14 @@ export default function UsersPage() {
             <tbody className="divide-y divide-slate-100">
               {loading ? (
                 <tr>
-                  <td colSpan={isMultiClient ? "6" : "5"} className="text-center py-12 text-slate-400">
+                  <td colSpan={isAdmin ? "6" : "5"} className="text-center py-12 text-slate-400">
                     <RefreshCw size={28} className="mx-auto mb-2 animate-spin text-indigo-500" />
                     <p>Cargando directorio de usuarios...</p>
                   </td>
                 </tr>
               ) : filteredUsuarios.length === 0 ? (
                 <tr>
-                  <td colSpan={isMultiClient ? "6" : "5"} className="text-center py-12 text-slate-400">
+                  <td colSpan={isAdmin ? "6" : "5"} className="text-center py-12 text-slate-400">
                     <User size={40} className="mx-auto mb-3 opacity-30" />
                     <p className="font-medium">No se encontraron usuarios con este filtro</p>
                   </td>
@@ -524,6 +558,19 @@ export default function UsersPage() {
                         <span className="text-[11px] text-slate-400 mt-0.5">
                           {isParticular && u.rol === 'admin' ? 'Monitoreo exclusivo de su vehículo' : roleMeta.sublabel}
                         </span>
+                        {u.rol === 'propietario' && Array.isArray(u.vehiculos_asignados) && u.vehiculos_asignados.length > 0 && (
+                          <div className="flex flex-wrap gap-1 mt-1.5">
+                            {u.vehiculos_asignados.map((v) => (
+                              <span
+                                key={v.id}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-200 text-[10px] font-bold font-mono"
+                              >
+                                <Car size={10} />
+                                {v.placa}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     </td>
 
@@ -539,17 +586,19 @@ export default function UsersPage() {
                       )}
                     </td>
 
-                    {isMultiClient && (
+                    {isAdmin && (
                       <td className="px-4 py-3.5 text-right">
                         <div className="flex items-center justify-end gap-1">
-                          <button
-                            onClick={() => openEdit(u)}
-                            className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
-                            title="Editar Usuario"
-                          >
-                            <Edit2 size={16} />
-                          </button>
-                          {u.rol !== 'superadmin' && u.id !== currentUser.id ? (
+                          {(isMultiClient || u.rol !== 'superadmin') && (
+                            <button
+                              onClick={() => openEdit(u)}
+                              className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
+                              title="Editar Usuario"
+                            >
+                              <Edit2 size={16} />
+                            </button>
+                          )}
+                          {u.rol !== 'superadmin' && u.id !== currentUser.id && (isMultiClient || u.rol !== 'admin') ? (
                             <button
                               onClick={() => handleToggleEstado(u.id)}
                               className={`p-1.5 rounded-lg transition-colors cursor-pointer ${u.activo ? 'text-emerald-600 hover:bg-emerald-50' : 'text-slate-400 hover:text-red-500 hover:bg-red-50'}`}
@@ -558,7 +607,7 @@ export default function UsersPage() {
                               {u.activo ? <ToggleRight size={19} /> : <ToggleLeft size={19} />}
                             </button>
                           ) : (
-                            <span className="p-1.5 text-slate-300 cursor-not-allowed" title="Cuenta Superadmin protegida">
+                            <span className="p-1.5 text-slate-300 cursor-not-allowed" title="Cuenta protegida">
                               <Lock size={15} />
                             </span>
                           )}
@@ -677,7 +726,7 @@ export default function UsersPage() {
                       </label>
                       <select
                         value={form.empresa_id || ''}
-                        onChange={(e) => setForm({ ...form, empresa_id: e.target.value })}
+                        onChange={(e) => setForm({ ...form, empresa_id: e.target.value, vehiculo_ids: [] })}
                         className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500"
                       >
                         <option value="">-- Seleccionar Empresa Cliente --</option>
@@ -694,10 +743,10 @@ export default function UsersPage() {
                     <label className="block text-xs font-bold text-slate-700 mb-1.5">
                       Rol dentro de la Empresa *
                     </label>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <button
                         type="button"
-                        onClick={() => setForm({ ...form, rol: 'admin' })}
+                        onClick={() => setForm({ ...form, rol: 'admin', vehiculo_ids: [] })}
                         className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
                           form.rol === 'admin'
                             ? 'bg-blue-50 border-blue-500 text-blue-900 ring-2 ring-blue-500/20'
@@ -706,16 +755,16 @@ export default function UsersPage() {
                       >
                         <p className="text-xs font-bold flex items-center gap-1.5">
                           <Shield size={13} className="text-blue-600" />
-                          Gerente de Empresa (Admin)
+                          Gerente (Admin)
                         </p>
                         <p className="text-[10px] text-slate-500 mt-0.5">
-                          Gestiona su flota, conductores y reportes
+                          Ve y administra toda la flota
                         </p>
                       </button>
 
                       <button
                         type="button"
-                        onClick={() => setForm({ ...form, rol: 'operador' })}
+                        onClick={() => setForm({ ...form, rol: 'operador', vehiculo_ids: [] })}
                         className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
                           form.rol === 'operador'
                             ? 'bg-emerald-50 border-emerald-500 text-emerald-900 ring-2 ring-emerald-500/20'
@@ -724,14 +773,104 @@ export default function UsersPage() {
                       >
                         <p className="text-xs font-bold flex items-center gap-1.5">
                           <User size={13} className="text-emerald-600" />
-                          Operador de Monitoreo
+                          Operador
                         </p>
                         <p className="text-[10px] text-slate-500 mt-0.5">
-                          Solo visualización de mapa, rutas y alertas
+                          Monitorea toda la flota y alertas
+                        </p>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setForm({ ...form, rol: 'propietario' })}
+                        className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
+                          form.rol === 'propietario'
+                            ? 'bg-teal-50 border-teal-500 text-teal-900 ring-2 ring-teal-500/20'
+                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        <p className="text-xs font-bold flex items-center gap-1.5">
+                          <Car size={13} className="text-teal-600" />
+                          Propietario
+                        </p>
+                        <p className="text-[10px] text-slate-500 mt-0.5">
+                          Solo ve su(s) propio(s) carro(s)
                         </p>
                       </button>
                     </div>
                   </div>
+
+                  {/* Selector multi-vehículo para Propietario de Unidad (1, 2, 3+ carros de esa empresa) */}
+                  {form.rol === 'propietario' && (() => {
+                    const targetEmpId = isMultiClient ? form.empresa_id : String(currentUser.empresa_id || '');
+                    const companyVehicles = vehiculosList.filter(
+                      (v) => v.activo !== false && String(v.empresa_id) === String(targetEmpId)
+                    );
+                    const selectedSet = new Set((form.vehiculo_ids || []).map(Number));
+                    const toggleVeh = (vid) => {
+                      setForm((prev) => {
+                        const curr = new Set((prev.vehiculo_ids || []).map(Number));
+                        if (curr.has(vid)) curr.delete(vid);
+                        else curr.add(vid);
+                        return { ...prev, vehiculo_ids: Array.from(curr) };
+                      });
+                    };
+                    return (
+                      <div className="pt-2 border-t border-slate-200">
+                        <div className="flex items-center justify-between mb-1.5">
+                          <label className="text-xs font-bold text-teal-900 flex items-center gap-1.5">
+                            <Car size={13} className="text-teal-600" />
+                            Vehículo(s) asignado(s) a este Propietario *
+                          </label>
+                          <span className="text-[11px] font-bold text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-full">
+                            {selectedSet.size} seleccionado{selectedSet.size === 1 ? '' : 's'}
+                          </span>
+                        </div>
+                        {!targetEmpId ? (
+                          <p className="text-xs text-slate-500 italic bg-white p-2.5 rounded-lg border border-slate-200">
+                            Primero selecciona la empresa para elegir sus vehículos.
+                          </p>
+                        ) : companyVehicles.length === 0 ? (
+                          <p className="text-xs text-amber-700 bg-amber-50 p-2.5 rounded-lg border border-amber-200">
+                            Esta empresa todavía no tiene vehículos activos registrados.
+                          </p>
+                        ) : (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-40 overflow-y-auto pr-1">
+                            {companyVehicles.map((v) => {
+                              const checked = selectedSet.has(Number(v.id));
+                              return (
+                                <button
+                                  key={v.id}
+                                  type="button"
+                                  onClick={() => toggleVeh(Number(v.id))}
+                                  className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border text-left transition-all cursor-pointer ${
+                                    checked
+                                      ? 'bg-teal-50 border-teal-500 text-teal-900 ring-1 ring-teal-500/30'
+                                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  <span className={`w-4 h-4 rounded flex items-center justify-center flex-shrink-0 border ${
+                                    checked ? 'bg-teal-600 border-teal-600 text-white' : 'border-slate-300 bg-white'
+                                  }`}>
+                                    {checked && <Check size={11} />}
+                                  </span>
+                                  <div className="min-w-0">
+                                    <p className="text-xs font-extrabold font-mono truncate">{v.placa}</p>
+                                    <p className="text-[10px] text-slate-500 truncate">
+                                      {[v.marca, v.modelo, v.padron && v.padron !== 'S/N' ? `Pad. ${v.padron}` : ''].filter(Boolean).join(' · ') || 'Unidad de flota'}
+                                    </p>
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                        <p className="text-[10px] text-slate-500 mt-1.5">
+                          Este usuario verá únicamente los vehículos marcados (puedes marcar 1, 2, 3 o más si es dueño de varias unidades). Si apaga/desbloquea motor se notificará al Superadmin, Gerente y Operadores.
+                        </p>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 

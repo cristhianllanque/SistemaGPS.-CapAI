@@ -10,7 +10,7 @@ from reportlab.lib.pagesizes import letter
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
 from reportlab.lib.styles import getSampleStyleSheet
 
-from app.api.deps import get_db, get_current_user, get_allowed_empresa_ids
+from app.api.deps import get_db, get_current_user, get_allowed_empresa_ids, get_allowed_vehiculo_ids
 from app.db import models
 from app.api.vehiculos import haversine, parse_filter_to_naive_utc
 
@@ -61,6 +61,13 @@ def get_reporte_consolidado(
             veh_query = veh_query.filter(models.Vehiculo.empresa_id.in_(allowed_ids))
     elif empresa_id:
         veh_query = veh_query.filter(models.Vehiculo.empresa_id == empresa_id)
+
+    allowed_vids = get_allowed_vehiculo_ids(db, current_user)
+    if allowed_vids is not None:
+        if not allowed_vids:
+            veh_query = veh_query.filter(models.Vehiculo.id == -1)
+        else:
+            veh_query = veh_query.filter(models.Vehiculo.id.in_(list(allowed_vids)))
 
     vehiculos = veh_query.all()
 

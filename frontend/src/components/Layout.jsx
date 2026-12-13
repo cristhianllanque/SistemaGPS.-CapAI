@@ -29,12 +29,12 @@ const NAV_ITEMS = [
   { to: '/empresas', icon: Building2, label: 'Empresas Clientes', roles: ['superadmin'] },
   { to: '/particulares', icon: Car, label: 'Clientes Particulares', distributorLabel: 'Mis Clientes', roles: ['superadmin', 'distribuidor'] },
   { to: '/dispositivos', icon: Radio, label: 'Dispositivos GPS', distributorLabel: 'Mi Stock GPS', roles: ['superadmin', 'distribuidor'] },
-  { to: '/vehiculos', icon: Truck, label: 'Vehículos', roles: ['superadmin', 'admin'] },
+  { to: '/vehiculos', icon: Truck, label: 'Vehículos', ownerLabel: 'Mis Vehículos', roles: ['superadmin', 'admin', 'propietario'] },
   { to: '/conductores', icon: Users, label: 'Conductores', roles: ['superadmin', 'admin'] },
   { to: '/vinculacion', icon: Link2, label: 'Vinculación', roles: ['superadmin', 'admin'] },
-  { to: '/monitoreo', icon: Map, label: 'Monitoreo GPS', roles: ['superadmin', 'distribuidor', 'admin', 'operador'] },
-  { to: '/historial-rutas', icon: Route, label: 'Historial de Rutas', roles: ['superadmin', 'distribuidor', 'admin', 'operador'] },
-  { to: '/alertas', icon: AlertTriangle, label: 'Alertas', roles: ['superadmin', 'distribuidor', 'admin', 'operador'] },
+  { to: '/monitoreo', icon: Map, label: 'Monitoreo GPS', roles: ['superadmin', 'distribuidor', 'admin', 'operador', 'propietario'] },
+  { to: '/historial-rutas', icon: Route, label: 'Historial de Rutas', roles: ['superadmin', 'distribuidor', 'admin', 'operador', 'propietario'] },
+  { to: '/alertas', icon: AlertTriangle, label: 'Alertas', roles: ['superadmin', 'distribuidor', 'admin', 'operador', 'propietario'] },
   { to: '/reportes', icon: Activity, label: 'Reportes', roles: ['superadmin', 'distribuidor', 'admin'] },
   { to: '/usuarios', icon: Shield, label: 'Usuarios y Accesos', roles: ['superadmin', 'distribuidor', 'admin'] },
 ];
@@ -868,6 +868,21 @@ export default function Layout() {
       emitLiveSync({ type: 'entity_updated', entity: 'alertas', empresa_id: lastJsonMessage.empresa_id });
     } else if (lastJsonMessage.type === 'alert_resolved') {
       applyAlertResolved(lastJsonMessage);
+    } else if (lastJsonMessage.type === 'owner_activity_notice') {
+      const noticeText = lastJsonMessage.message || lastJsonMessage.title || 'Actividad registrada por propietario de unidad.';
+      setPushToast(noticeText);
+      setTimeout(() => setPushToast(''), 6500);
+      if (bellEnabled) {
+        siren.playResguardoNotice();
+        if (checkIsNativeApp() || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) {
+          showSystemNotification(
+            lastJsonMessage.title || `Actividad de Propietario (${lastJsonMessage.placa || 'Unidad'})`,
+            noticeText,
+            `copai-owner-activity-${lastJsonMessage.vehiculo_id || Date.now()}`
+          );
+        }
+      }
+      emitLiveSync({ type: 'entity_updated', entity: 'vehiculos', vehiculo_id: lastJsonMessage.vehiculo_id });
     }
   }, [lastJsonMessage]);
 
@@ -989,6 +1004,8 @@ export default function Layout() {
         ? 'Superadmin'
         : usuario?.rol === 'distribuidor'
         ? 'Socio Distribuidor'
+        : usuario?.rol === 'propietario'
+        ? 'Propietario de Unidad'
         : (usuario?.rol === 'admin' ? 'Gerencia / Admin' : 'Operador de Despacho'));
 
   return (
@@ -1040,7 +1057,7 @@ export default function Layout() {
 
         {/* Navigation */}
         <nav className="flex-1 py-4 px-2 space-y-1 overflow-y-auto">
-          {(empresa?.tipo === 'particular'
+          {(empresa?.tipo === 'particular' || usuario?.rol === 'propietario'
             ? [
                 { to: '/monitoreo', icon: Map, label: 'Mapa en Vivo' },
                 { to: '/vehiculos', icon: Car, label: 'Mis Vehículos' },

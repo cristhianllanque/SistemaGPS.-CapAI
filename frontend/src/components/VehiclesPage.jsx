@@ -107,7 +107,8 @@ export default function VehiclesPage() {
   const [empresaLocal, setEmpresaLocal] = useState(() => JSON.parse(localStorage.getItem('empresa') || '{}'));
   const isSuperAdmin = usuario.rol === 'superadmin' || usuario.rol === 'distribuidor';
   const isDistribuidor = usuario.rol === 'distribuidor';
-  const isParticular = empresaLocal?.tipo === 'particular';
+  const isPropietario = usuario.rol === 'propietario';
+  const isParticular = empresaLocal?.tipo === 'particular' || isPropietario;
   const canEdit = isSuperAdmin || (usuario.rol === 'admin' && !isParticular);
   const archived = isSuperAdmin && viewMode === 'padron' && showArchived;
   const { vehiculos: fleet, loading, fleetError, refresh: fetchData, receiveTelemetry } = useFleetVehicles(
@@ -660,18 +661,25 @@ export default function VehiclesPage() {
                                 )}
                               </div>
 
-                              {/* Fila 4: Conductor Asignado (Solo en flotas empresariales) */}
+                              {/* Fila 4: Conductor Asignado y Propietario(s) de Unidad (Solo en flotas empresariales) */}
                               {!isParticular && (
-                                <div className="flex items-center gap-1.5 text-xs text-slate-600 pt-0.5">
-                                  <User size={14} className="text-slate-400 flex-shrink-0" />
-                                  <span>
-                                    <strong className="font-semibold text-slate-700">Conductor:</strong>{' '}
-                                    {v.conductor?.nombre ? (
-                                      <span className="font-bold text-slate-800">{v.conductor.nombre}</span>
-                                    ) : (
-                                      <span className="text-slate-400">no asignado</span>
-                                    )}
-                                  </span>
+                                <div className="flex items-center gap-3 flex-wrap text-xs text-slate-600 pt-0.5">
+                                  <div className="flex items-center gap-1.5">
+                                    <User size={14} className="text-slate-400 flex-shrink-0" />
+                                    <span>
+                                      <strong className="font-semibold text-slate-700">Conductor:</strong>{' '}
+                                      {v.conductor?.nombre ? (
+                                        <span className="font-bold text-slate-800">{v.conductor.nombre}</span>
+                                      ) : (
+                                        <span className="text-slate-400">no asignado</span>
+                                      )}
+                                    </span>
+                                  </div>
+                                  {Array.isArray(v.propietarios_nombres) && v.propietarios_nombres.length > 0 && (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold">
+                                      🔑 Dueño: {v.propietarios_nombres.join(', ')}
+                                    </span>
+                                  )}
                                 </div>
                               )}
 

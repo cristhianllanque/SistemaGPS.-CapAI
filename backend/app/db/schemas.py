@@ -252,6 +252,7 @@ class UsuarioBase(BaseModel):
 class UsuarioCreate(UsuarioBase):
     password: str
     empresa_id: Optional[int] = None
+    vehiculo_ids: Optional[List[int]] = None
 
 class UsuarioUpdate(BaseModel):
     email: Optional[EmailStr] = None
@@ -260,6 +261,14 @@ class UsuarioUpdate(BaseModel):
     password: Optional[str] = None
     activo: Optional[bool] = None
     empresa_id: Optional[int] = None
+    vehiculo_ids: Optional[List[int]] = None
+
+class UsuarioVehiculoRef(BaseModel):
+    id: int
+    placa: str
+    padron: Optional[str] = None
+    marca: Optional[str] = None
+    modelo: Optional[str] = None
 
 class UsuarioOut(UsuarioBase):
     id: int
@@ -269,6 +278,8 @@ class UsuarioOut(UsuarioBase):
     empresa_nombre: Optional[str] = None
     empresa_slug: Optional[str] = None
     empresa_tipo: Optional[str] = None
+    vehiculo_ids: List[int] = []
+    vehiculos_asignados: List[UsuarioVehiculoRef] = []
     activo: bool
     class Config:
         from_attributes = True
@@ -522,6 +533,7 @@ class VehiculoOut(BaseModel):
     conductor_id: Optional[int] = None
     dispositivo: Optional[DispositivoMini] = None
     conductor: Optional[ConductorMini] = None
+    propietarios_nombres: List[str] = []
     ultima_lectura: Optional[LecturaGPSBase] = None
     created_at: OptionalUTCDateTime = None
     class Config:

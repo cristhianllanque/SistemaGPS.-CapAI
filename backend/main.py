@@ -42,7 +42,7 @@ def ensure_subscription_columns():
                 if "distribuidor_id" not in ucols:
                     conn.execute(text("ALTER TABLE usuarios ADD COLUMN distribuidor_id INT NULL"))
                 if engine.dialect.name in {"mysql", "mariadb"}:
-                    conn.execute(text("ALTER TABLE usuarios MODIFY COLUMN rol ENUM('superadmin','distribuidor','admin','operador') DEFAULT 'operador'"))
+                    conn.execute(text("ALTER TABLE usuarios MODIFY COLUMN rol ENUM('superadmin','distribuidor','admin','operador','propietario') DEFAULT 'operador'"))
             if "dispositivos" in tables:
                 dcols = {c["name"] for c in inspector.get_columns("dispositivos")}
                 if "distribuidor_id" not in dcols:
@@ -332,6 +332,14 @@ async def websocket_endpoint(websocket: WebSocket, empresa_id: int, token: str =
             user_empresa_id = db_user.empresa_id
             user_distribuidor_id = db_user.distribuidor_id
             user_rol = db_user.rol
+            user_allowed_vids = None
+            if user_rol == 'propietario':
+                user_allowed_vids = {
+                    int(r[0])
+                    for r in db.query(models.UsuarioVehiculo.vehiculo_id)
+                    .filter(models.UsuarioVehiculo.usuario_id == db_user.id)
+                    .all()
+                }
         if user_rol == 'distribuidor':
             if user_distribuidor_id is None:
                 await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
@@ -352,6 +360,8 @@ async def websocket_endpoint(websocket: WebSocket, empresa_id: int, token: str =
         is_superadmin=is_superadmin,
         user_id=live_user_id,
         distribuidor_id=ws_dist_id,
+        user_rol=user_rol,
+        allowed_vehiculo_ids=user_allowed_vids,
     )
     try:
         while True:

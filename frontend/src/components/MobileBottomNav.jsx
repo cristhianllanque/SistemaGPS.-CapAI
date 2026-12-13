@@ -34,7 +34,7 @@ export default function MobileBottomNav({
   let drawerTitle = '';
   let drawerSubtitle = '';
 
-  if (isParticular) {
+  if (isParticular || rol === 'propietario') {
     navItems = [
       { to: '/monitoreo', icon: Map, label: 'Mapa' },
       { to: '/vehiculos', icon: Car, label: 'Mis Vehículos' },

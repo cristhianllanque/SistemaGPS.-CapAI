@@ -900,6 +900,7 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
                                     f"Emergencia SOS activada en unidad {placa} ({conductor}). ¡Toque para ver ubicación y atender!",
                                     "/monitoreo",
                                     f"copai-panic-{vehiculo_id}",
+                                    vehiculo_id=vehiculo_id,
                                 )
                             )
 
@@ -926,6 +927,7 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
                                     f"{conductor} alcanzó {speed_alert_info['velocidad']} km/h (Límite: {speed_alert_info['limite']} km/h).",
                                     f"/monitoreo?vehiculo={vehiculo_id}",
                                     f"copai-speed-{vehiculo_id}",
+                                    vehiculo_id=vehiculo_id,
                                 )
                             )
 
@@ -953,6 +955,7 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
                                     f"CORTE DE BATERÍA ({sabotage_alert_info['bateria_ext']}V) en unidad {placa}. ¡Toque para ver ubicación y atender!",
                                     "/monitoreo",
                                     f"copai-sabotage-{vehiculo_id}",
+                                    vehiculo_id=vehiculo_id,
                                 )
                             )
 
@@ -978,6 +981,7 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
                                     f"Impacto fuerte detectado en unidad {placa} ({conductor}) a {crash_alert_info['velocidad']} km/h. ¡Toque para ver ubicación exacta!",
                                     "/monitoreo",
                                     f"copai-crash-{vehiculo_id}",
+                                    vehiculo_id=vehiculo_id,
                                 )
                             )
 
@@ -1005,6 +1009,7 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
                                     f"{jammer_alert_info['detalle']} Unidad {placa}. ¡Toque para ver ubicación!",
                                     "/monitoreo?resguardo_alert=1",
                                     f"copai-jammer-{vehiculo_id}",
+                                    vehiculo_id=vehiculo_id,
                                 )
                             )
 

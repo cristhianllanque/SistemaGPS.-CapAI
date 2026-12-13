@@ -68,6 +68,23 @@ def _enrich_usuario_out(u: models.Usuario) -> schemas.UsuarioOut:
         u_out.empresa_nombre = "Copai Central"
         u_out.empresa_slug = "copai-central"
         u_out.empresa_tipo = "central"
+
+    links = getattr(u, "vehiculo_links", None) or []
+    assigned = []
+    for lk in links:
+        v = getattr(lk, "vehiculo", None)
+        if v and v.activo:
+            assigned.append(
+                schemas.UsuarioVehiculoRef(
+                    id=v.id,
+                    placa=v.placa,
+                    padron=v.padron,
+                    marca=v.marca,
+                    modelo=v.modelo,
+                )
+            )
+    u_out.vehiculos_asignados = assigned
+    u_out.vehiculo_ids = [item.id for item in assigned]
     return u_out
 
 
@@ -76,11 +93,44 @@ def _rol_legible(u: models.Usuario) -> str:
         return "Superadministrador Global (Dueño)"
     if u.rol == "distribuidor":
         return "Socio Distribuidor (SaaS)"
+    if u.rol == "propietario":
+        return "Propietario de Unidad"
     if u.rol == "admin":
         if u.empresa and u.empresa.tipo == "particular":
             return "Cliente Particular"
         return "Gerente de Empresa (Admin)"
     return "Operador de Monitoreo"
+
+
+def _validate_owner_vehiculo_ids(db: Session, empresa_id: int, raw_ids: Optional[List[int]]) -> List[models.Vehiculo]:
+    clean_ids = []
+    for x in (raw_ids or []):
+        try:
+            xi = int(x)
+            if xi not in clean_ids:
+                clean_ids.append(xi)
+        except Exception:
+            continue
+    if not clean_ids:
+        raise HTTPException(
+            status_code=400,
+            detail="Debes asignar al menos 1 vehículo de la empresa para el rol Propietario de Unidad."
+        )
+    vehs = (
+        db.query(models.Vehiculo)
+        .filter(
+            models.Vehiculo.id.in_(clean_ids),
+            models.Vehiculo.empresa_id == int(empresa_id),
+            models.Vehiculo.activo.is_(True),
+        )
+        .all()
+    )
+    if len(vehs) != len(clean_ids):
+        raise HTTPException(
+            status_code=400,
+            detail="Todos los vehículos asignados al Propietario deben existir, estar activos y pertenecer a la misma empresa."
+        )
+    return vehs
 
 
 def _check_domain_mx(domain: str) -> bool:
@@ -291,13 +341,16 @@ def list_usuarios(
             return []
         query = query.filter(
             models.Usuario.empresa_id.in_(allowed_ids),
-            models.Usuario.rol.in_(['admin', 'operador'])
+            models.Usuario.rol.in_(['admin', 'operador', 'propietario'])
         )
+    elif current_user.rol == 'propietario':
+        # Un propietario de unidad solo puede consultar su propio perfil, nunca el directorio de la empresa
+        query = query.filter(models.Usuario.id == current_user.id)
     elif current_user.rol != 'superadmin':
         # Client companies only see users of their own company, NEVER superadmin/distribuidor
         query = query.filter(
             models.Usuario.empresa_id == current_user.empresa_id,
-            models.Usuario.rol.in_(['admin', 'operador'])
+            models.Usuario.rol.in_(['admin', 'operador', 'propietario'])
         )
     usuarios = query.order_by(models.Usuario.id.asc()).all()
     return [_enrich_usuario_out(u) for u in usuarios]
@@ -327,14 +380,14 @@ def create_usuario(
         empresa_id = payload.empresa_id
         if not empresa_id or not can_manage_empresa(db, current_user, empresa_id):
             raise HTTPException(status_code=403, detail="Debes seleccionar una empresa o cliente perteneciente a tu cuenta de distribuidor")
-        rol_final = payload.rol if payload.rol in ('admin', 'operador') else 'operador'
+        rol_final = payload.rol if payload.rol in ('admin', 'operador', 'propietario') else 'operador'
     elif current_user.rol != 'superadmin':
         if payload.rol in ('superadmin', 'distribuidor'):
             raise HTTPException(status_code=403, detail="Solo el Superadmin puede crear cuentas Superadmin o Distribuidor")
         empresa_id = current_user.empresa_id
-        rol_final = payload.rol if payload.rol in ('admin', 'operador') else 'operador'
+        rol_final = payload.rol if payload.rol in ('admin', 'operador', 'propietario') else 'operador'
     else:
-        rol_final = payload.rol
+        rol_final = payload.rol if payload.rol in ('superadmin', 'distribuidor', 'admin', 'operador', 'propietario') else 'operador'
         if rol_final == 'superadmin':
             # Un Superadmin SIEMPRE es global (Copai Central), nunca pertenece a una empresa cliente
             empresa_id = None
@@ -343,8 +396,12 @@ def create_usuario(
             if not empresa_id:
                 raise HTTPException(
                     status_code=400,
-                    detail="Debes seleccionar a qué Empresa pertenece este Gerente u Operador."
+                    detail="Debes seleccionar a qué Empresa pertenece este usuario."
                 )
+
+    assigned_vehs = []
+    if rol_final == 'propietario':
+        assigned_vehs = _validate_owner_vehiculo_ids(db, empresa_id, payload.vehiculo_ids)
 
     hashed_password = security.get_password_hash(payload.password)
     
@@ -356,6 +413,11 @@ def create_usuario(
         password_hash=hashed_password
     )
     db.add(nuevo_usuario)
+    db.flush()
+
+    for v in assigned_vehs:
+        db.add(models.UsuarioVehiculo(usuario_id=nuevo_usuario.id, vehiculo_id=v.id))
+
     db.commit()
     db.refresh(nuevo_usuario)
 
@@ -368,13 +430,19 @@ def create_usuario(
             empresa_slug = empresa_obj.slug
             empresa_nombre = empresa_obj.nombre
 
+    placas_str = ", ".join(v.placa for v in assigned_vehs) if assigned_vehs else None
+    email_tipo = "propietario" if rol_final == "propietario" else ("empresa" if empresa_slug else "plataforma")
+    email_entidad = (
+        f"{placas_str} ({empresa_nombre})" if (rol_final == "propietario" and placas_str and empresa_nombre)
+        else (placas_str or empresa_nombre or "Industrias Copai")
+    )
     background_tasks.add_task(
         send_welcome_email,
         to_email=nuevo_usuario.email,
         nombre=nuevo_usuario.nombre,
         password_temp=payload.password,
-        entidad_o_placa=empresa_nombre or "Industrias Copai",
-        tipo="empresa" if empresa_slug else "plataforma",
+        entidad_o_placa=email_entidad,
+        tipo=email_tipo,
         empresa_slug=empresa_slug
     )
 
@@ -400,13 +468,14 @@ def update_usuario(
         raise HTTPException(status_code=404, detail="Usuario no encontrado")
 
     if current_user.rol == 'distribuidor':
-        if usuario.rol not in ('admin', 'operador') or not can_manage_empresa(db, current_user, usuario.empresa_id):
+        if usuario.rol not in ('admin', 'operador', 'propietario') or not can_manage_empresa(db, current_user, usuario.empresa_id):
             raise HTTPException(status_code=403, detail="No tienes permisos para editar este usuario")
     elif current_user.rol != 'superadmin':
         if usuario.empresa_id != current_user.empresa_id or usuario.rol in ('superadmin', 'distribuidor'):
             raise HTTPException(status_code=403, detail="No tienes permisos para editar este usuario")
 
     update_data = payload.model_dump(exclude_unset=True)
+    incoming_vehiculo_ids = update_data.pop('vehiculo_ids', None)
     old_email = usuario.email
     old_empresa_id = usuario.empresa_id
     new_plain_password = None
@@ -465,8 +534,28 @@ def update_usuario(
             usuario.password_hash = security.get_password_hash(raw_pwd)
         
     old_rol = usuario.rol
+    old_veh_ids = {int(lk.vehiculo_id) for lk in (usuario.vehiculo_links or [])}
+    assigned_vehs = None
+    if target_rol == 'propietario':
+        if incoming_vehiculo_ids is not None or old_rol != 'propietario' or old_empresa_id != target_empresa_id:
+            vids_to_validate = incoming_vehiculo_ids if incoming_vehiculo_ids is not None else list(old_veh_ids)
+            assigned_vehs = _validate_owner_vehiculo_ids(db, target_empresa_id, vids_to_validate)
+
     for key, value in update_data.items():
         setattr(usuario, key, value)
+
+    veh_scope_changed = False
+    if usuario.rol != 'propietario':
+        if old_veh_ids:
+            db.query(models.UsuarioVehiculo).filter(models.UsuarioVehiculo.usuario_id == usuario.id).delete(synchronize_session=False)
+            veh_scope_changed = True
+    elif assigned_vehs is not None:
+        new_veh_ids = {int(v.id) for v in assigned_vehs}
+        if new_veh_ids != old_veh_ids:
+            db.query(models.UsuarioVehiculo).filter(models.UsuarioVehiculo.usuario_id == usuario.id).delete(synchronize_session=False)
+            for v in assigned_vehs:
+                db.add(models.UsuarioVehiculo(usuario_id=usuario.id, vehiculo_id=v.id))
+            veh_scope_changed = True
 
     # Sincronizar o revocar suscripciones Web Push cuando cambia estado, empresa o rol
     if not usuario.activo:
@@ -484,7 +573,7 @@ def update_usuario(
     db.commit()
     db.refresh(usuario)
 
-    if not usuario.activo or old_empresa_id != usuario.empresa_id or old_rol != usuario.rol:
+    if not usuario.activo or old_empresa_id != usuario.empresa_id or old_rol != usuario.rol or veh_scope_changed:
         manager.revoke_user_sync(usuario.id)
 
     # Si se cambió el correo o se asignó una nueva contraseña, enviar notificación por correo
@@ -498,13 +587,21 @@ def update_usuario(
                 empresa_slug = empresa_obj.slug
                 empresa_nombre = empresa_obj.nombre
 
+        placas_txt = ", ".join(sorted([
+            lnk.vehiculo.placa for lnk in (usuario.vehiculo_links or []) if lnk.vehiculo and lnk.vehiculo.placa
+        ]))
+        entidad_mail = (
+            f"{empresa_nombre or 'Empresa'} ({placas_txt})"
+            if usuario.rol == "propietario" and placas_txt
+            else (empresa_nombre or "Industrias Copai")
+        )
         background_tasks.add_task(
             send_welcome_email,
             to_email=usuario.email,
             nombre=usuario.nombre,
             password_temp=new_plain_password or "(Tu contraseña actual)",
-            entidad_o_placa=empresa_nombre or "Industrias Copai",
-            tipo="empresa" if empresa_slug else "plataforma",
+            entidad_o_placa=entidad_mail,
+            tipo="propietario" if usuario.rol == "propietario" else ("empresa" if empresa_slug else "plataforma"),
             empresa_slug=empresa_slug
         )
     
@@ -526,7 +623,7 @@ def update_usuario(
 def toggle_estado_usuario(
     usuario_id: int,
     db: Session = Depends(get_db),
-    current_user: models.Usuario = Depends(require_role(['superadmin', 'distribuidor']))
+    current_user: models.Usuario = Depends(require_role(['superadmin', 'distribuidor', 'admin']))
 ):
     if current_user.id == usuario_id:
         raise HTTPException(status_code=400, detail="No puedes desactivar tu propio usuario")
@@ -538,8 +635,11 @@ def toggle_estado_usuario(
     if usuario.rol == 'superadmin':
         raise HTTPException(status_code=400, detail="No se puede desactivar la cuenta del Administrador Principal")
     if current_user.rol == 'distribuidor':
-        if usuario.rol not in ('admin', 'operador') or not can_manage_empresa(db, current_user, usuario.empresa_id):
+        if usuario.rol not in ('admin', 'operador', 'propietario') or not can_manage_empresa(db, current_user, usuario.empresa_id):
             raise HTTPException(status_code=403, detail="No tienes permisos sobre este usuario")
+    elif current_user.rol == 'admin':
+        if usuario.empresa_id != current_user.empresa_id or usuario.rol in ('superadmin', 'distribuidor', 'admin'):
+            raise HTTPException(status_code=403, detail="Solo puedes activar o desactivar operadores y propietarios de tu propia empresa")
 
     usuario.activo = not usuario.activo
     if not usuario.activo:

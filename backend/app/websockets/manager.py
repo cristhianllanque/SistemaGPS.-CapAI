@@ -13,10 +13,12 @@ class ConnectionManager:
         self.distribuidor_connections: Dict[int, Set[WebSocket]] = {}
         # Conexiones exclusivas de Superadmin (pueden ver eventos de toda la plataforma)
         self.superadmin_connections: Set[WebSocket] = set()
-        # Mapeo de cada conexión WebSocket a su usuario, empresa y distribuidor para revocación inmediata
+        # Mapeo de cada conexión WebSocket a su usuario, empresa, rol, distribuidor y vehículos permitidos
         self.connection_users: Dict[WebSocket, Optional[int]] = {}
         self.connection_empresas: Dict[WebSocket, int] = {}
         self.connection_distribuidores: Dict[WebSocket, Optional[int]] = {}
+        self.connection_roles: Dict[WebSocket, str] = {}
+        self.connection_vehiculo_ids: Dict[WebSocket, Optional[Set[int]]] = {}
         self.loop: Optional[asyncio.AbstractEventLoop] = None
 
     def set_loop(self, loop: asyncio.AbstractEventLoop):
@@ -29,6 +31,8 @@ class ConnectionManager:
         is_superadmin: bool = False,
         user_id: Optional[int] = None,
         distribuidor_id: Optional[int] = None,
+        user_rol: str = "operador",
+        allowed_vehiculo_ids: Optional[Set[int]] = None,
     ):
         if self.loop is None:
             try:
@@ -39,6 +43,8 @@ class ConnectionManager:
         self.connection_users[websocket] = user_id
         self.connection_empresas[websocket] = empresa_id
         self.connection_distribuidores[websocket] = distribuidor_id
+        self.connection_roles[websocket] = "superadmin" if is_superadmin else (user_rol or "operador")
+        self.connection_vehiculo_ids[websocket] = set(allowed_vehiculo_ids) if allowed_vehiculo_ids is not None else None
         if is_superadmin:
             self.superadmin_connections.add(websocket)
         elif distribuidor_id is not None:
@@ -53,6 +59,8 @@ class ConnectionManager:
         tracked_emp = self.connection_empresas.pop(websocket, empresa_id)
         tracked_dist = self.connection_distribuidores.pop(websocket, None)
         self.connection_users.pop(websocket, None)
+        self.connection_roles.pop(websocket, None)
+        self.connection_vehiculo_ids.pop(websocket, None)
         if tracked_dist is not None and tracked_dist in self.distribuidor_connections:
             self.distribuidor_connections[tracked_dist].discard(websocket)
             if not self.distribuidor_connections[tracked_dist]:
@@ -150,9 +158,14 @@ class ConnectionManager:
         payload["empresa_id"] = empresa_id
         destinatarios = set()
 
-        # 1. Conexiones de la empresa dueña (si aplica)
+        # 1. Conexiones de la empresa dueña (con aislamiento estricto por vehículo para rol 'propietario')
+        msg_vid = payload.get("vehiculo_id")
         if empresa_id is not None and empresa_id in self.active_connections:
             for ws in self.active_connections[empresa_id]:
+                if self.connection_roles.get(ws) == "propietario":
+                    allowed_vids = self.connection_vehiculo_ids.get(ws) or set()
+                    if msg_vid is None or int(msg_vid) not in allowed_vids:
+                        continue
                 destinatarios.add(ws)
 
         # 2. Conexiones del Distribuidor dueño de esa empresa (o si viene distribuidor_id explícito en message)
@@ -220,6 +233,46 @@ class ConnectionManager:
     def notify_user_sync(self, user_id: int, message: dict):
         """Puente síncrono para enviar un evento WebSocket únicamente a un usuario individual."""
         self._schedule_coro(self.broadcast_to_user(user_id, message))
+
+    async def broadcast_to_roles(
+        self,
+        empresa_id: Optional[int],
+        roles: Set[str],
+        message: dict,
+        include_superadmin: bool = False,
+    ):
+        """
+        Envía un aviso WebSocket únicamente a los roles indicados dentro de una empresa
+        (ej. Gerente 'admin' y Operadores 'operador', opcionalmente Superadmin),
+        jamás a otros propietarios individuales.
+        """
+        payload = dict(message)
+        payload["empresa_id"] = empresa_id
+        destinatarios = set()
+        if empresa_id is not None and empresa_id in self.active_connections:
+            for ws in self.active_connections[empresa_id]:
+                if self.connection_roles.get(ws) in roles:
+                    destinatarios.add(ws)
+        if include_superadmin:
+            for ws in self.superadmin_connections:
+                destinatarios.add(ws)
+        dead = []
+        for ws in destinatarios:
+            try:
+                await ws.send_json(payload)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            self.disconnect(ws, empresa_id or 0)
+
+    def notify_roles_sync(
+        self,
+        empresa_id: Optional[int],
+        roles: Set[str],
+        message: dict,
+        include_superadmin: bool = False,
+    ):
+        self._schedule_coro(self.broadcast_to_roles(empresa_id, roles, message, include_superadmin=include_superadmin))
 
     async def broadcast_to_empresa(self, empresa_id: int, message: dict):
         await self.broadcast_flota(empresa_id, message)

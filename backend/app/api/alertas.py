@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session, joinedload
 from typing import List, Optional
 from datetime import datetime, timezone
 
-from app.api.deps import get_db, get_current_user, get_allowed_empresa_ids, can_manage_empresa
+from app.api.deps import get_db, get_current_user, get_allowed_empresa_ids, can_manage_empresa, get_allowed_vehiculo_ids, can_access_vehiculo
 from app.db import models, schemas
 from app.websockets.manager import manager
 
@@ -46,6 +46,12 @@ def get_alertas_pendientes(
             return []
         query = query.filter(models.AlertaPanico.vehiculo_id.in_(vehiculos_empresa))
     
+    allowed_vids = get_allowed_vehiculo_ids(db, current_user)
+    if allowed_vids is not None:
+        if not allowed_vids:
+            return []
+        query = query.filter(models.AlertaPanico.vehiculo_id.in_(list(allowed_vids)))
+
     if estado:
         query = query.filter(models.AlertaPanico.estado == estado)
     else:
@@ -116,6 +122,12 @@ def get_alertas_historial(
             return []
         query = query.filter(models.AlertaPanico.vehiculo_id.in_(vehiculos_empresa))
 
+    allowed_vids = get_allowed_vehiculo_ids(db, current_user)
+    if allowed_vids is not None:
+        if not allowed_vids:
+            return []
+        query = query.filter(models.AlertaPanico.vehiculo_id.in_(list(allowed_vids)))
+
     # Aislamiento estricto por usuario para alertas privadas (Modo Resguardo / Jammer)
     query = query.filter(
         or_(
@@ -155,7 +167,7 @@ def atender_alerta(
         raise HTTPException(status_code=404, detail="Alerta no encontrada")
 
     vehiculo = db.query(models.Vehiculo).filter(models.Vehiculo.id == alerta.vehiculo_id).first()
-    if not vehiculo or not can_manage_empresa(db, current_user, vehiculo.empresa_id):
+    if not vehiculo or not can_access_vehiculo(db, current_user, vehiculo):
         raise HTTPException(status_code=403, detail="No tienes permisos sobre esta alerta")
     if alerta.usuario_objetivo_id is not None and alerta.usuario_objetivo_id != current_user.id:
         raise HTTPException(status_code=403, detail="Esta alerta privada pertenece a otro usuario")

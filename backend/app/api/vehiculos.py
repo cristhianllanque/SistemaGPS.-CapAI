@@ -27,7 +27,7 @@ def parse_filter_to_naive_utc(raw_str: str, is_end: bool = False) -> datetime:
             dt = dt.replace(second=59, microsecond=999999)
     return dt.astimezone(timezone.utc).replace(tzinfo=None)
 
-from app.api.deps import get_db, get_current_user, get_allowed_empresa_ids, can_manage_empresa
+from app.api.deps import get_db, get_current_user, get_allowed_empresa_ids, can_manage_empresa, get_allowed_vehiculo_ids, can_access_vehiculo
 from app.db import models, schemas
 from app.websockets.manager import manager
 from app.services.gps_assignments import notify_vehicle_change, set_vehicle_device
@@ -65,10 +65,26 @@ def _vehiculos_con_telemetria(query, db: Session, user_id: Optional[int] = None)
         ).all():
             user_resguardos[r.vehiculo_id] = r
 
+    # Propietarios asignados por vehículo (para mostrar en ficha de empresa al Gerente / Superadmin)
+    owners_by_veh = {}
+    if all_vehicle_ids:
+        owner_rows = (
+            db.query(models.UsuarioVehiculo.vehiculo_id, models.Usuario.nombre)
+            .join(models.Usuario, models.UsuarioVehiculo.usuario_id == models.Usuario.id)
+            .filter(
+                models.UsuarioVehiculo.vehiculo_id.in_(all_vehicle_ids),
+                models.Usuario.activo.is_(True),
+            )
+            .all()
+        )
+        for vid_o, nombre_o in owner_rows:
+            owners_by_veh.setdefault(int(vid_o), []).append(nombre_o)
+
     now = datetime.utcnow()
     result = []
     for vehicle, last in rows:
         data = schemas.VehiculoOut.model_validate(vehicle)
+        data.propietarios_nombres = owners_by_veh.get(int(vehicle.id), [])
         my_resg = user_resguardos.get(vehicle.id)
         is_my_resg_on = bool(my_resg and my_resg.activo)
         data.modo_resguardo = is_my_resg_on
@@ -174,6 +190,11 @@ def list_vehiculos(
             query = query.filter(models.Vehiculo.empresa_id == empresa_id)
         else:
             query = query.filter(models.Vehiculo.empresa_id.in_(allowed_ids))
+    allowed_vids = get_allowed_vehiculo_ids(db, current_user)
+    if allowed_vids is not None:
+        if not allowed_vids:
+            return []
+        query = query.filter(models.Vehiculo.id.in_(list(allowed_vids)))
     if estado:
         query = query.filter(models.Vehiculo.estado == estado)
     if search:
@@ -204,6 +225,10 @@ def get_vehiculo(
         if not allowed_ids:
             raise HTTPException(404, "Vehículo no encontrado")
         query = query.filter(models.Vehiculo.empresa_id.in_(allowed_ids))
+    allowed_vids = get_allowed_vehiculo_ids(db, current_user)
+    if allowed_vids is not None:
+        if int(vehiculo_id) not in allowed_vids:
+            raise HTTPException(403, "No tienes permisos sobre este vehículo")
     rows = _vehiculos_con_telemetria(query, db, current_user.id)
     if not rows:
         raise HTTPException(404, "Vehículo no encontrado")
@@ -537,7 +562,7 @@ def toggle_modo_resguardo(
     vehiculo = db.query(models.Vehiculo).filter(models.Vehiculo.id == vehiculo_id, models.Vehiculo.activo == True).first()
     if not vehiculo:
         raise HTTPException(status_code=404, detail="Vehículo no encontrado")
-    if not can_manage_empresa(db, current_user, vehiculo.empresa_id):
+    if not can_access_vehiculo(db, current_user, vehiculo):
         raise HTTPException(status_code=403, detail="No tienes permisos sobre este vehículo")
 
     now_utc = datetime.utcnow()
@@ -617,9 +642,49 @@ def toggle_modo_resguardo(
         ),
     }
 
-    # Sincronizar ÚNICAMENTE las sesiones abiertas de ESTE usuario (nunca molestar a otros usuarios ni al superadmin)
+    # Sincronizar ÚNICAMENTE las sesiones abiertas de ESTE usuario (nunca activa el escudo en otros usuarios)
     if current_user.id is not None:
         manager.notify_user_sync(current_user.id, payload_out)
+
+    # Si un Propietario de Unidad dentro de una empresa activa su Escudo individual,
+    # enviamos un aviso informativo ligero al Gerente y Operadores de esa empresa (jamás a otros propietarios
+    # y jamás activando el escudo en sus pantallas).
+    if current_user.rol == "propietario" and is_active and vehiculo.empresa_id is not None:
+        emp_nombre = vehiculo.empresa.nombre if vehiculo.empresa else "Empresa"
+        notice_title = f"🛡️ Escudo activado por propietario ({vehiculo.placa})"
+        notice_body = f"El propietario {current_user.nombre} activó su Modo Resguardo en {vehiculo.placa} ({emp_nombre})."
+        manager.notify_roles_sync(
+            vehiculo.empresa_id,
+            {"admin", "operador"},
+            {
+                "type": "owner_activity_notice",
+                "subtype": "resguardo_on",
+                "vehiculo_id": vehiculo.id,
+                "placa": vehiculo.placa,
+                "usuario_nombre": current_user.nombre,
+                "title": notice_title,
+                "message": notice_body,
+            },
+            include_superadmin=False,
+        )
+        try:
+            import threading
+            from app.services.push_service import send_web_push_sync
+            threading.Thread(
+                target=send_web_push_sync,
+                kwargs={
+                    "empresa_id": vehiculo.empresa_id,
+                    "title": notice_title,
+                    "body": notice_body,
+                    "url": f"/monitoreo?vehiculo={vehiculo.id}",
+                    "tag": f"copai-owner-shield-{vehiculo.id}",
+                    "allowed_roles": {"admin", "operador"},
+                    "include_superadmins": False,
+                },
+                daemon=True,
+            ).start()
+        except Exception:
+            pass
 
     return {"status": "ok", **payload_out}
 
@@ -640,7 +705,7 @@ def confirmar_encendido_no_autorizado(
     ).filter(models.Vehiculo.id == vehiculo_id, models.Vehiculo.activo == True).first()
     if not vehiculo:
         raise HTTPException(status_code=404, detail="Vehículo no encontrado")
-    if not can_manage_empresa(db, current_user, vehiculo.empresa_id):
+    if not can_access_vehiculo(db, current_user, vehiculo):
         raise HTTPException(status_code=403, detail="No tienes permisos sobre este vehículo")
 
     from app.services.tcp_listener import LATEST_LIVE_TELEMETRY
@@ -729,13 +794,13 @@ def controlar_motor_remoto(
 
     vehiculo = (
         db.query(models.Vehiculo)
-        .options(joinedload(models.Vehiculo.dispositivo))
+        .options(joinedload(models.Vehiculo.dispositivo), joinedload(models.Vehiculo.empresa))
         .filter(models.Vehiculo.id == vehiculo_id, models.Vehiculo.activo == True)
         .first()
     )
     if not vehiculo:
         raise HTTPException(status_code=404, detail="Vehículo no encontrado")
-    if not can_manage_empresa(db, current_user, vehiculo.empresa_id):
+    if not can_access_vehiculo(db, current_user, vehiculo):
         raise HTTPException(status_code=403, detail="No tienes permisos sobre este vehículo")
     if not vehiculo.dispositivo or not vehiculo.dispositivo.activo:
         raise HTTPException(status_code=400, detail="Este vehículo no tiene un dispositivo GPS activo vinculado.")
@@ -819,6 +884,53 @@ def controlar_motor_remoto(
         },
     )
 
+    # Si un Propietario de Unidad ejecuta Apagar/Bloquear o Desbloquear motor en su vehículo de empresa,
+    # notificar de inmediato al Superadmin, al Gerente y a los Operadores de esa empresa (jamás a otros propietarios).
+    if current_user.rol == "propietario":
+        emp_nombre = vehiculo.empresa.nombre if vehiculo.empresa else "Empresa"
+        action_verb = "APAGAR / BLOQUEAR" if is_cut else "DESBLOQUEAR"
+        notice_title = (
+            f"🔒 Corte de Motor por Propietario ({vehiculo.placa})"
+            if is_cut
+            else f"🔓 Desbloqueo de Motor por Propietario ({vehiculo.placa})"
+        )
+        notice_body = (
+            f"{current_user.nombre} solicitó {action_verb} el motor de {vehiculo.placa} "
+            f"({emp_nombre} · estado: {cmd_row.estado})."
+        )
+        manager.notify_roles_sync(
+            vehiculo.empresa_id,
+            {"admin", "operador"},
+            {
+                "type": "owner_activity_notice",
+                "subtype": "motor_cut" if is_cut else "motor_restore",
+                "vehiculo_id": vehiculo.id,
+                "placa": vehiculo.placa,
+                "usuario_nombre": current_user.nombre,
+                "title": notice_title,
+                "message": notice_body,
+            },
+            include_superadmin=True,
+        )
+        try:
+            import threading
+            from app.services.push_service import send_web_push_sync
+            threading.Thread(
+                target=send_web_push_sync,
+                kwargs={
+                    "empresa_id": vehiculo.empresa_id,
+                    "title": notice_title,
+                    "body": notice_body,
+                    "url": f"/monitoreo?vehiculo={vehiculo.id}",
+                    "tag": f"copai-owner-motor-{vehiculo.id}",
+                    "allowed_roles": {"admin", "operador"},
+                    "include_superadmins": True,
+                },
+                daemon=True,
+            ).start()
+        except Exception:
+            pass
+
     if delivery_status == "confirmado":
         msg = (
             f"Motor apagado y confirmado por el GPS ({gps_response or 'DOUT1=1'})."
@@ -860,7 +972,7 @@ def listar_comandos_vehiculo(
     vehiculo = db.query(models.Vehiculo).filter(models.Vehiculo.id == vehiculo_id).first()
     if not vehiculo:
         raise HTTPException(status_code=404, detail="Vehículo no encontrado")
-    if not can_manage_empresa(db, current_user, vehiculo.empresa_id):
+    if not can_access_vehiculo(db, current_user, vehiculo):
         raise HTTPException(status_code=403, detail="No tienes permisos sobre este vehículo")
     rows = (
         db.query(models.ComandoGPS)
@@ -897,6 +1009,8 @@ def get_historial(
 
     if not vehiculo:
         raise HTTPException(status_code=404, detail="Vehículo no encontrado")
+    if not can_access_vehiculo(db, current_user, vehiculo):
+        raise HTTPException(status_code=403, detail="No tienes permisos sobre este vehículo")
 
     # Normalizar siempre a UTC naive interpretando entradas sin zona como Hora Perú (UTC-5)
     try:

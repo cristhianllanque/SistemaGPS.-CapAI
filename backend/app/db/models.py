@@ -64,11 +64,12 @@ class Usuario(Base):
     nombre = Column(String(255), nullable=False)
     email = Column(String(255), unique=True, index=True, nullable=False)
     password_hash = Column(String(255), nullable=False)
-    rol = Column(Enum('superadmin', 'distribuidor', 'admin', 'operador'), nullable=False)
+    rol = Column(Enum('superadmin', 'distribuidor', 'admin', 'operador', 'propietario'), nullable=False)
     activo = Column(Boolean, default=True)
 
     empresa = relationship("Empresa", back_populates="usuarios")
     distribuidor = relationship("Distribuidor", back_populates="usuarios")
+    vehiculo_links = relationship("UsuarioVehiculo", back_populates="usuario", cascade="all, delete-orphan")
 
 
 class Dispositivo(Base):
@@ -196,6 +197,22 @@ class AlertaPanico(Base):
 
     vehiculo = relationship("Vehiculo", back_populates="alertas")
     usuario_atendio = relationship("Usuario", foreign_keys=[usuario_atendio_id])
+
+
+class UsuarioVehiculo(Base):
+    """Asignación de uno o varios vehículos de una empresa a un usuario con rol 'propietario' (dueño individual)."""
+    __tablename__ = "usuario_vehiculos"
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    usuario_id = Column(Integer, ForeignKey("usuarios.id"), nullable=False, index=True)
+    vehiculo_id = Column(Integer, ForeignKey("vehiculos.id"), nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        Index("ix_usuario_vehiculo_unique", "usuario_id", "vehiculo_id", unique=True),
+    )
+
+    usuario = relationship("Usuario", back_populates="vehiculo_links")
+    vehiculo = relationship("Vehiculo")
 
 
 class UsuarioResguardo(Base):

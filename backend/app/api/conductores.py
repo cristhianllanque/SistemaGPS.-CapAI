@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from typing import List, Optional
 
-from app.api.deps import get_db, get_current_user, get_allowed_empresa_ids, can_manage_empresa
+from app.api.deps import get_db, get_current_user, get_allowed_empresa_ids, get_allowed_vehiculo_ids, can_manage_empresa
 from app.db import models, schemas
 from app.websockets.manager import manager
 
@@ -17,6 +17,13 @@ def list_conductores(
     current_user: models.Usuario = Depends(get_current_user)
 ):
     query = db.query(models.Conductor).filter(models.Conductor.activo == True)
+    allowed_vids = get_allowed_vehiculo_ids(db, current_user)
+    if allowed_vids is not None:
+        if not allowed_vids:
+            return []
+        query = query.join(models.Vehiculo, models.Vehiculo.conductor_id == models.Conductor.id).filter(
+            models.Vehiculo.id.in_(allowed_vids)
+        )
     allowed_ids = get_allowed_empresa_ids(db, current_user)
     if allowed_ids is None:
         if empresa_id:
@@ -56,6 +63,8 @@ def list_conductores_disponibles(
     current_user: models.Usuario = Depends(get_current_user)
 ):
     """Conductores que no están asignados a ningún vehículo"""
+    if current_user.rol == 'propietario':
+        return []
     allowed_ids = get_allowed_empresa_ids(db, current_user)
 
     assigned_query = db.query(models.Vehiculo.conductor_id).filter(

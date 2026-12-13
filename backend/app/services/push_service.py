@@ -334,13 +334,17 @@ def send_web_push_sync(
     tag: str = "copai-alert",
     target_user_id: Optional[int] = None,
     target_endpoint: Optional[str] = None,
+    vehiculo_id: Optional[int] = None,
+    allowed_roles: Optional[set[str]] = None,
+    include_superadmins: bool = False,
 ) -> int:
     """
-    Envía notificación Web Push en segundo plano respetando aislamiento estricto:
-    - Si se indica `target_endpoint` o `target_user_id` (ej. confirmación al activar la campana),
-      se envía ÚNICAMENTE a ese dispositivo/usuario individual (nunca a otros usuarios ni al superadmin).
-    - Si es una alerta vehicular de `empresa_id`, se envía ÚNICAMENTE a los usuarios activos
-      asignados a esa `empresa_id` específica (con suscripción activa). Cada cuenta es 100% independiente.
+    Envía notificación Web Push / FCM en segundo plano respetando aislamiento estricto:
+    - Si se indica `target_endpoint` o `target_user_id`, se envía ÚNICAMENTE a ese dispositivo/usuario.
+    - Si se indica `allowed_roles` / `include_superadmins` (ej. aviso al Superadmin/Gerente/Operador cuando
+      un Propietario apaga motor o activa escudo), llega SOLO a esos roles y jamás a otros propietarios.
+    - Si es una alerta vehicular de `empresa_id` (+ `vehiculo_id`), llega a Gerente/Operadores de esa empresa,
+      al Distribuidor dueño y ÚNICAMENTE a los `propietario` asignados a ese `vehiculo_id` específico.
     """
     webpush, WebPushException = _get_webpush_client()
     keys = get_or_create_vapid_keys()
@@ -370,6 +374,15 @@ def send_web_push_sync(
             if emp_dist_row:
                 target_dist_id = emp_dist_row[0]
 
+        owner_user_ids_for_vehicle = None
+        if vehiculo_id is not None:
+            owner_user_ids_for_vehicle = {
+                int(r[0])
+                for r in db.query(models.UsuarioVehiculo.usuario_id)
+                .filter(models.UsuarioVehiculo.vehiculo_id == int(vehiculo_id))
+                .all()
+            }
+
         rows = (
             db.query(models.PushSubscription, models.Usuario)
             .outerjoin(
@@ -393,7 +406,7 @@ def send_web_push_sync(
                 sub.empresa_id = user.empresa_id
                 dirty_subs = True
 
-            # Caso 1: Envío dirigido a un dispositivo o usuario específico (ej. prueba de campanita)
+            # Caso 1: Envío dirigido a un dispositivo o usuario específico (ej. prueba de campanita o Modo Resguardo)
             if clean_target_ep or target_user_id is not None:
                 if clean_target_ep and sub.endpoint != clean_target_ep:
                     continue
@@ -404,15 +417,35 @@ def send_web_push_sync(
                         continue
                 elif user.rol != "superadmin" and not is_company_subscription_active(user.empresa):
                     continue
+            elif allowed_roles is not None or include_superadmins:
+                # Caso 2: Aviso operativo dirigido por rol (ej. Propietario apaga motor -> Superadmin + Gerente + Operador;
+                # Propietario activa escudo -> Gerente + Operador; NUNCA a otros propietarios)
+                is_sa_target = include_superadmins and user.rol == "superadmin"
+                is_emp_role_target = (
+                    allowed_roles is not None
+                    and user.rol in allowed_roles
+                    and empresa_id is not None
+                    and user.empresa_id is not None
+                    and int(user.empresa_id) == int(empresa_id)
+                )
+                if not is_sa_target and not is_emp_role_target:
+                    continue
+                if is_emp_role_target and not is_company_subscription_active(user.empresa):
+                    continue
             else:
-                # Caso 2: Alerta vehicular de una empresa o cliente particular específico
-                # Aislamiento estricto: reciben la alerta los usuarios de esa empresa_id
-                # y (si la empresa pertenece a un Distribuidor) el Distribuidor dueño de esa empresa.
+                # Caso 3: Alerta vehicular de una empresa o cliente particular específico
+                # Aislamiento estricto:
+                # - Gerente/Operador de esa empresa_id reciben todas las unidades de su empresa.
+                # - Propietario de esa empresa_id recibe SOLO si vehiculo_id está asignado a él en usuario_vehiculos.
+                # - Distribuidor dueño de esa empresa_id recibe la alerta.
                 is_company_user = (
                     empresa_id is not None
                     and user.empresa_id is not None
                     and int(user.empresa_id) == int(empresa_id)
                 )
+                if is_company_user and user.rol == "propietario":
+                    if owner_user_ids_for_vehicle is None or int(user.id) not in owner_user_ids_for_vehicle:
+                        is_company_user = False
                 is_owner_distributor = (
                     user.rol == "distribuidor"
                     and target_dist_id is not None

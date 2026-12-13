@@ -25,11 +25,12 @@ export default function DashboardHome() {
   const isDistribuidor = usuario?.rol === 'distribuidor';
   const isMultiClientOwner = isSuperAdmin || isDistribuidor;
   const isOperador = usuario?.rol === 'operador';
+  const isPropietario = usuario?.rol === 'propietario';
   const rawEmpresa = localStorage.getItem('empresa');
   const empresa = (rawEmpresa && rawEmpresa !== 'null' && rawEmpresa !== 'undefined')
     ? (JSON.parse(rawEmpresa) || {})
     : {};
-  const isParticular = empresa?.tipo === 'particular';
+  const isParticular = empresa?.tipo === 'particular' || isPropietario;
   const primaryColor = empresa?.color_primario || '#4F46E5';
 
   const [stats, setStats] = useState(() => {

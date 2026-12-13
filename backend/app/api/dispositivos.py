@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 from typing import List, Optional
 from datetime import date, timedelta
 
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_db, get_current_user, get_allowed_vehiculo_ids
 from app.db import models, schemas
 from app.websockets.manager import manager
 
@@ -20,7 +20,14 @@ def list_dispositivos(
     scope: Optional[str] = None,
 ):
     query = db.query(models.Dispositivo).filter(models.Dispositivo.activo == True)
-    if current_user.rol == 'distribuidor':
+    if current_user.rol == 'propietario':
+        allowed_vids = get_allowed_vehiculo_ids(db, current_user) or []
+        if not allowed_vids:
+            return []
+        query = query.join(models.Vehiculo, models.Vehiculo.dispositivo_id == models.Dispositivo.id).filter(
+            models.Vehiculo.id.in_(allowed_vids)
+        )
+    elif current_user.rol == 'distribuidor':
         query = query.filter(models.Dispositivo.distribuidor_id == current_user.distribuidor_id)
     elif current_user.rol != 'superadmin':
         query = query.filter(models.Dispositivo.empresa_id == current_user.empresa_id)
@@ -77,6 +84,8 @@ def list_dispositivos_disponibles(
     distribuidor_id: Optional[int] = None,
     solo_central: bool = False,
 ):
+    if current_user.rol == 'propietario':
+        return []
     query = db.query(models.Dispositivo).filter(
         models.Dispositivo.estado == 'disponible',
         models.Dispositivo.activo == True

@@ -73,6 +73,14 @@ def login_access_token(db: Session = Depends(get_db), form_data: OAuth2PasswordR
     )
     
     user_out = schemas.UsuarioOut.model_validate(user)
+    if user.rol == "propietario":
+        assigned = [
+            schemas.UsuarioVehiculoRef(id=lk.vehiculo.id, placa=lk.vehiculo.placa, padron=lk.vehiculo.padron, marca=lk.vehiculo.marca, modelo=lk.vehiculo.modelo)
+            for lk in (getattr(user, "vehiculo_links", None) or [])
+            if getattr(lk, "vehiculo", None) and lk.vehiculo.activo
+        ]
+        user_out.vehiculos_asignados = assigned
+        user_out.vehiculo_ids = [item.id for item in assigned]
     if user.rol == "distribuidor" and user.distribuidor:
         dist = user.distribuidor
         sub_info = calcular_info_suscripcion(dist)
@@ -134,6 +142,14 @@ def get_current_user_profile(
     current_user: models.Usuario = Depends(get_current_user)
 ):
     user_out = schemas.UsuarioOut.model_validate(current_user)
+    if current_user.rol == "propietario":
+        assigned = [
+            schemas.UsuarioVehiculoRef(id=lk.vehiculo.id, placa=lk.vehiculo.placa, padron=lk.vehiculo.padron, marca=lk.vehiculo.marca, modelo=lk.vehiculo.modelo)
+            for lk in (getattr(current_user, "vehiculo_links", None) or [])
+            if getattr(lk, "vehiculo", None) and lk.vehiculo.activo
+        ]
+        user_out.vehiculos_asignados = assigned
+        user_out.vehiculo_ids = [item.id for item in assigned]
     if current_user.rol == "distribuidor" and current_user.distribuidor:
         dist = current_user.distribuidor
         sub_info = calcular_info_suscripcion(dist)
