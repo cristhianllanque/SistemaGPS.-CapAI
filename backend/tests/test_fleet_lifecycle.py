@@ -1093,6 +1093,18 @@ class TestFleetLifecycle(unittest.TestCase):
         prop1_users = usuarios.list_usuarios(self.db, prop1)
         self.assertEqual([u.id for u in prop1_users], [prop1.id])
 
+        # 2b) Confidencialidad en verificar-email: jamás exponer datos/rol del Superadmin ni pedir confirmación a Gmail libre
+        chk_super = usuarios.verificar_email("super@industriascopai.com", None, self.db, gerente)
+        self.assertFalse(chk_super["puede_usar"])
+        self.assertFalse(chk_super["es_superadmin"])
+        self.assertNotIn("super", chk_super["mensaje"].lower())
+        self.assertNotIn("cristhian", chk_super["mensaje"].lower())
+        with patch.object(usuarios, "_check_domain_mx", return_value=True):
+            chk_new = usuarios.verificar_email("nuevo.propietario@gmail.com", None, self.db, gerente)
+            self.assertTrue(chk_new["puede_usar"])
+            self.assertFalse(chk_new["requiere_confirmacion"])
+            self.assertEqual(chk_new["estado"], "disponible_verificado")
+
         # 3) Aislamiento estricto en Vehículos, Historial, Dispositivos y Conductores
         vehs_prop1 = vehiculos.list_vehiculos(None, None, None, self.db, prop1)
         vehs_prop2 = vehiculos.list_vehiculos(None, None, None, self.db, prop2)

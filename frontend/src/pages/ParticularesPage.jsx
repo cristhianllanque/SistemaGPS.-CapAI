@@ -129,12 +129,15 @@ export default function ParticularesPage() {
   const [scopeFilter, setScopeFilter] = useState(isOnlySuperAdmin ? 'copai' : '');
   const headers = { Authorization: `Bearer ${token}` };
 
-  const verifyParticularEmail = async (rawEmail) => {
+  const verifyParticularEmail = async (rawEmail, force = false) => {
     const clean = (rawEmail || '').trim().toLowerCase();
     if (!clean || !clean.includes('@') || clean.split('@')[1]?.indexOf('.') === -1) {
       setEmailCheck(null);
       setEmailConfirmed(false);
       return null;
+    }
+    if (!force && emailCheck && emailCheck.email === clean) {
+      return emailCheck;
     }
     try {
       setCheckingEmail(true);
@@ -143,7 +146,7 @@ export default function ParticularesPage() {
         params: { email: clean }
       });
       setEmailCheck(res.data);
-      setEmailConfirmed(res.data.estado === 'disponible_verificado');
+      setEmailConfirmed(Boolean(res.data.puede_usar && !res.data.requiere_confirmacion));
       return res.data;
     } catch (err) {
       console.error("Error verificando correo:", err);
@@ -159,13 +162,9 @@ export default function ParticularesPage() {
     setError('');
     if (emailDebounceRef.current) clearTimeout(emailDebounceRef.current);
     const clean = (val || '').trim().toLowerCase();
-    if (!clean || !clean.includes('@')) {
+    if (!clean || (emailCheck && emailCheck.email !== clean)) {
       setEmailCheck(null);
-      return;
     }
-    emailDebounceRef.current = setTimeout(() => {
-      verifyParticularEmail(clean);
-    }, 550);
   };
 
   const fetchData = async (silent = false) => {
@@ -388,6 +387,9 @@ export default function ParticularesPage() {
       setAddUserEmailConfirmed(false);
       return null;
     }
+    if (addUserEmailCheck && addUserEmailCheck.email === clean) {
+      return addUserEmailCheck;
+    }
     try {
       setCheckingAddUserEmail(true);
       const res = await axios.get(`${API_BASE_URL}/api/usuarios/verificar-email`, {
@@ -395,7 +397,7 @@ export default function ParticularesPage() {
         params: { email: clean }
       });
       setAddUserEmailCheck(res.data);
-      setAddUserEmailConfirmed(res.data.estado === 'disponible_verificado');
+      setAddUserEmailConfirmed(Boolean(res.data.puede_usar && !res.data.requiere_confirmacion));
       return res.data;
     } catch {
       return null;
@@ -410,13 +412,9 @@ export default function ParticularesPage() {
     setAddUserError('');
     if (addUserEmailDebounceRef.current) clearTimeout(addUserEmailDebounceRef.current);
     const clean = (val || '').trim().toLowerCase();
-    if (!clean || !clean.includes('@')) {
+    if (!clean || (addUserEmailCheck && addUserEmailCheck.email !== clean)) {
       setAddUserEmailCheck(null);
-      return;
     }
-    addUserEmailDebounceRef.current = setTimeout(() => {
-      verifyAddUserEmail(clean);
-    }, 500);
   };
 
   const handleAddUserSubmit = async (e) => {
@@ -1023,6 +1021,10 @@ export default function ParticularesPage() {
                             <input
                               type="email"
                               required
+                              name="copai_particular_email"
+                              autoComplete="off"
+                              readOnly={!form.email}
+                              onFocus={(e) => e.target.removeAttribute('readonly')}
                               value={form.email}
                               onChange={(e) => handleParticularEmailChange(e.target.value)}
                               onBlur={() => verifyParticularEmail(form.email)}
@@ -1035,9 +1037,13 @@ export default function ParticularesPage() {
                             <input
                               type="password"
                               required
+                              name="copai_particular_secret"
+                              autoComplete="new-password"
+                              readOnly={!form.password}
+                              onFocus={(e) => e.target.removeAttribute('readonly')}
                               value={form.password}
                               onChange={(e) => setForm({ ...form, password: e.target.value })}
-                              placeholder="••••••••"
+                              placeholder="Mínimo 6 caracteres"
                               className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
                             />
                           </div>
@@ -1630,6 +1636,10 @@ export default function ParticularesPage() {
                 <input
                   type="email"
                   required
+                  name="copai_familiar_email"
+                  autoComplete="off"
+                  readOnly={!addUserForm.email}
+                  onFocus={(e) => e.target.removeAttribute('readonly')}
                   value={addUserForm.email}
                   onChange={(e) => handleAddUserEmailChange(e.target.value)}
                   onBlur={() => verifyAddUserEmail(addUserForm.email)}
@@ -1685,9 +1695,13 @@ export default function ParticularesPage() {
                 <input
                   type="password"
                   required
+                  name="copai_familiar_secret"
+                  autoComplete="new-password"
+                  readOnly={!addUserForm.password}
+                  onFocus={(e) => e.target.removeAttribute('readonly')}
                   value={addUserForm.password}
                   onChange={(e) => setAddUserForm({ ...addUserForm, password: e.target.value })}
-                  placeholder="••••••••"
+                  placeholder="Mínimo 6 caracteres"
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
                 />
               </div>

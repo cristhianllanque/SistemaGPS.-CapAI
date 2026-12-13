@@ -124,12 +124,15 @@ export default function CompaniesPage() {
   const [scopeFilter, setScopeFilter] = useState(isSuperAdmin ? 'copai' : '');
   const headers = { Authorization: `Bearer ${token}` };
 
-  const verifyGerenteEmail = async (rawEmail) => {
+  const verifyGerenteEmail = async (rawEmail, force = false) => {
     const clean = (rawEmail || '').trim().toLowerCase();
     if (!clean || !clean.includes('@') || clean.split('@')[1]?.indexOf('.') === -1) {
       setEmailCheck(null);
       setEmailConfirmed(false);
       return null;
+    }
+    if (!force && emailCheck && emailCheck.email === clean) {
+      return emailCheck;
     }
     try {
       setCheckingEmail(true);
@@ -138,7 +141,7 @@ export default function CompaniesPage() {
         params: { email: clean }
       });
       setEmailCheck(res.data);
-      setEmailConfirmed(res.data.estado === 'disponible_verificado');
+      setEmailConfirmed(Boolean(res.data.puede_usar && !res.data.requiere_confirmacion));
       return res.data;
     } catch (err) {
       console.error("Error verificando correo:", err);
@@ -153,13 +156,9 @@ export default function CompaniesPage() {
     setErrorMsg('');
     if (emailDebounceRef.current) clearTimeout(emailDebounceRef.current);
     const clean = (newEmail || '').trim().toLowerCase();
-    if (!clean || !clean.includes('@')) {
+    if (!clean || (emailCheck && emailCheck.email !== clean)) {
       setEmailCheck(null);
-      return;
     }
-    emailDebounceRef.current = setTimeout(() => {
-      verifyGerenteEmail(clean);
-    }, 550);
   };
 
   const fetchEmpresas = async (silent = false) => {
@@ -1195,6 +1194,10 @@ export default function CompaniesPage() {
                         </label>
                         <input
                           type="email"
+                          name="copai_empresa_gerente_email"
+                          autoComplete="off"
+                          readOnly={!createForm.gerente_email}
+                          onFocus={(e) => e.target.removeAttribute('readonly')}
                           placeholder="gerencia@gmail.com"
                           value={createForm.gerente_email}
                           onChange={(e) => {
@@ -1253,6 +1256,10 @@ export default function CompaniesPage() {
                       <label className="block text-[11px] font-semibold text-slate-600 mb-1">Contraseña Inicial</label>
                       <input
                         type="password"
+                        name="copai_empresa_gerente_secret"
+                        autoComplete="new-password"
+                        readOnly={!createForm.gerente_password}
+                        onFocus={(e) => e.target.removeAttribute('readonly')}
                         placeholder="Mínimo 6 caracteres"
                         value={createForm.gerente_password}
                         onChange={(e) => setCreateForm({ ...createForm, gerente_password: e.target.value })}
@@ -1836,6 +1843,10 @@ export default function CompaniesPage() {
                 <input
                   type="email"
                   required
+                  name="copai_add_gerente_email"
+                  autoComplete="off"
+                  readOnly={!gerenteForm.email}
+                  onFocus={(e) => e.target.removeAttribute('readonly')}
                   placeholder="gerencia@gmail.com"
                   value={gerenteForm.email}
                   onChange={(e) => {
@@ -1892,6 +1903,10 @@ export default function CompaniesPage() {
                 <input
                   type="password"
                   required
+                  name="copai_add_gerente_secret"
+                  autoComplete="new-password"
+                  readOnly={!gerenteForm.password}
+                  onFocus={(e) => e.target.removeAttribute('readonly')}
                   placeholder="Mínimo 6 caracteres"
                   value={gerenteForm.password}
                   onChange={(e) => setGerenteForm({ ...gerenteForm, password: e.target.value })}

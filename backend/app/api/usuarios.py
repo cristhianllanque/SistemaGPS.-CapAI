@@ -215,28 +215,28 @@ def verificar_email(
     existente = q.first()
 
     if existente:
-        rol_label = _rol_legible(existente)
-        emp_nombre = existente.empresa.nombre if existente.empresa else "Copai Central (Global)"
-        if existente.rol == "superadmin":
+        # Confidencialidad estricta: jamás exponer nombres, roles ni existencia de cuentas Superadmin o Distribuidor,
+        # ni revelar datos de otras empresas a un Gerente o Distribuidor.
+        if existente.rol in ("superadmin", "distribuidor"):
             return {
                 "email": email_clean,
                 "formato_valido": True,
                 "en_sistema": True,
-                "es_superadmin": True,
+                "es_superadmin": False,
                 "existe_buzon": True,
                 "puede_usar": False,
                 "requiere_confirmacion": False,
-                "estado": "bloqueado_superadmin",
-                "usuario_actual": {
-                    "id": existente.id,
-                    "nombre": existente.nombre,
-                    "rol": existente.rol,
-                    "rol_legible": rol_label,
-                    "empresa_id": existente.empresa_id,
-                    "empresa_nombre": emp_nombre,
-                },
-                "mensaje": f"Este correo SÍ existe en el sistema y pertenece a '{existente.nombre}' ({rol_label}). Por seguridad, un correo de Superadmin no puede asignarse como Gerente ni Operador de una empresa."
+                "estado": "ya_vinculado",
+                "mensaje": "Este correo no está disponible porque ya está en uso."
             }
+
+        emp_nombre = existente.empresa.nombre if existente.empresa else "otra cuenta"
+        if current_user.rol == "superadmin":
+            msg = f"Ya está registrado en «{emp_nombre}» ({existente.nombre})."
+        elif current_user.empresa_id and existente.empresa_id == current_user.empresa_id:
+            msg = f"Ya está registrado en tu empresa ({existente.nombre})."
+        else:
+            msg = "Este correo no está disponible porque ya está en uso."
 
         return {
             "email": email_clean,
@@ -247,15 +247,7 @@ def verificar_email(
             "puede_usar": False,
             "requiere_confirmacion": False,
             "estado": "ya_vinculado",
-            "usuario_actual": {
-                "id": existente.id,
-                "nombre": existente.nombre,
-                "rol": existente.rol,
-                "rol_legible": rol_label,
-                "empresa_id": existente.empresa_id,
-                "empresa_nombre": emp_nombre,
-            },
-            "mensaje": f"Este correo SÍ existe en el sistema y ya está vinculado a '{existente.nombre}' con el rol de '{rol_label}' en la empresa '{emp_nombre}'."
+            "mensaje": msg
         }
 
     # 2. El correo NO existe aún en nuestra base de datos: verificar existencia del servidor/buzón
@@ -272,7 +264,7 @@ def verificar_email(
             "puede_usar": True,
             "requiere_confirmacion": True,
             "estado": "no_existe_buzon",
-            "mensaje": f"Este correo NO existe: el dominio '@{domain}' parece mal escrito (¿quisiste decir '@{sugerencia}'?). ¿Desea seguir con este correo y crear normal?"
+            "mensaje": f"El dominio '@{domain}' parece mal escrito (¿quisiste decir '@{sugerencia}'?)."
         }
 
     if domain in PLACEHOLDER_DOMAINS or not _check_domain_mx(domain):
@@ -285,7 +277,7 @@ def verificar_email(
             "puede_usar": True,
             "requiere_confirmacion": True,
             "estado": "no_existe_buzon",
-            "mensaje": f"Este correo NO existe (el servidor '@{domain}' no tiene buzón de correo activo). No recibirá notificaciones por email, aunque podrá iniciar sesión con su clave. ¿Desea seguir con este correo y crear normal?"
+            "mensaje": f"El dominio '@{domain}' no tiene buzón activo (no recibirá emails, pero podrá iniciar sesión)."
         }
 
     if domain in ("hotmail.com", "outlook.com", "live.com", "msn.com", "hotmail.es", "outlook.es"):
@@ -300,22 +292,10 @@ def verificar_email(
                 "puede_usar": True,
                 "requiere_confirmacion": True,
                 "estado": "no_existe_buzon",
-                "mensaje": f"Este correo ({email_clean}) NO existe en Microsoft/Outlook. Si es un correo inventado de prueba, podrá iniciar sesión pero no recibirá emails. ¿Desea seguir con este correo y crear normal?"
-            }
-        elif ms_exists is True:
-            return {
-                "email": email_clean,
-                "formato_valido": True,
-                "en_sistema": False,
-                "es_superadmin": False,
-                "existe_buzon": True,
-                "puede_usar": True,
-                "requiere_confirmacion": False,
-                "estado": "disponible_verificado",
-                "mensaje": f"Este correo SÍ existe y está libre (no vinculado a ninguna otra empresa en Copai)."
+                "mensaje": f"No se encontró el buzón '{email_clean}' en Outlook/Hotmail (no recibirá emails)."
             }
 
-    # Para Gmail u otros dominios con servidor MX válido que aún no están registrados en el sistema:
+    # Correo válido y libre: disponible directamente sin pedir confirmaciones molestas
     return {
         "email": email_clean,
         "formato_valido": True,
@@ -323,9 +303,9 @@ def verificar_email(
         "es_superadmin": False,
         "existe_buzon": True,
         "puede_usar": True,
-        "requiere_confirmacion": True,
-        "estado": "nuevo_no_registrado",
-        "mensaje": f"Este correo no está vinculado a ninguna otra cuenta en el sistema (servidor @{domain} válido). Si es un correo nuevo o inventado para prueba, ¿desea seguir con este correo y crear normal?"
+        "requiere_confirmacion": False,
+        "estado": "disponible_verificado",
+        "mensaje": "Correo disponible."
     }
 
 
@@ -367,12 +347,16 @@ def create_usuario(
     # Check if user already exists
     exists = db.query(models.Usuario).filter(models.Usuario.email == email_clean).first()
     if exists:
-        rol_label = _rol_legible(exists)
-        emp_actual = exists.empresa.nombre if exists.empresa else "Copai Central"
-        raise HTTPException(
-            status_code=400,
-            detail=f"El correo '{email_clean}' ya está registrado como {rol_label} en '{emp_actual}'."
-        )
+        if exists.rol in ("superadmin", "distribuidor"):
+            detail_msg = "Este correo no está disponible porque ya está en uso."
+        elif current_user.rol == "superadmin":
+            emp_actual = exists.empresa.nombre if exists.empresa else "otra cuenta"
+            detail_msg = f"El correo '{email_clean}' ya está registrado en «{emp_actual}»."
+        elif current_user.empresa_id and exists.empresa_id == current_user.empresa_id:
+            detail_msg = f"El correo '{email_clean}' ya está registrado en tu empresa."
+        else:
+            detail_msg = "Este correo no está disponible porque ya está en uso."
+        raise HTTPException(status_code=400, detail=detail_msg)
 
     if current_user.rol == 'distribuidor':
         if payload.rol in ('superadmin', 'distribuidor'):

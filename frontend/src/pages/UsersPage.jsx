@@ -68,11 +68,11 @@ export default function UsersPage() {
   const [filterEmpresa, setFilterEmpresa] = useState('all');
   const [filterRol, setFilterRol] = useState('all');
 
-  // Estado de verificación de correo en tiempo real
+  // Estado de verificación de correo (verificación limpia al salir del campo o al pulsar Verificar)
   const [emailCheck, setEmailCheck] = useState(null);
   const [checkingEmail, setCheckingEmail] = useState(false);
   const [emailConfirmed, setEmailConfirmed] = useState(false);
-  const debounceRef = useRef(null);
+  const [vehiculoSearch, setVehiculoSearch] = useState('');
 
   const token = localStorage.getItem('token');
   const headers = { Authorization: `Bearer ${token}` };
@@ -115,7 +115,7 @@ export default function UsersPage() {
     if (isAdmin) fetchData(true);
   });
 
-  const verifyEmailAddress = async (rawEmail, excludeUserId = null) => {
+  const verifyEmailAddress = async (rawEmail, excludeUserId = null, force = false) => {
     const clean = (rawEmail || '').trim().toLowerCase();
     if (!clean || !clean.includes('@') || clean.split('@')[1]?.indexOf('.') === -1) {
       setEmailCheck(null);
@@ -123,17 +123,24 @@ export default function UsersPage() {
       return null;
     }
 
+    // Evitar volver a consultar si exactamente el mismo correo ya fue verificado
+    if (!force && emailCheck && emailCheck.email === clean) {
+      return emailCheck;
+    }
+
     // Si estamos editando y el correo no cambió respecto al original, no requiere alerta
     if (excludeUserId && clean === editingOriginalEmail) {
-      setEmailCheck({
+      const same = {
+        email: clean,
         estado: 'mismo_correo',
         en_sistema: true,
         puede_usar: true,
         requiere_confirmacion: false,
         mensaje: 'Correo actual de este usuario.'
-      });
+      };
+      setEmailCheck(same);
       setEmailConfirmed(true);
-      return null;
+      return same;
     }
 
     try {
@@ -142,7 +149,7 @@ export default function UsersPage() {
       if (excludeUserId) params.exclude_id = excludeUserId;
       const res = await axios.get(`${API}/api/usuarios/verificar-email`, { headers, params });
       setEmailCheck(res.data);
-      if (res.data.estado === 'disponible_verificado') {
+      if (res.data.puede_usar && !res.data.requiere_confirmacion) {
         setEmailConfirmed(true);
       } else {
         setEmailConfirmed(false);
@@ -160,17 +167,10 @@ export default function UsersPage() {
     setForm(prev => ({ ...prev, email: newEmail }));
     setEmailConfirmed(false);
     setError('');
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-
-    const clean = newEmail.trim().toLowerCase();
-    if (!clean || !clean.includes('@')) {
+    const clean = (newEmail || '').trim().toLowerCase();
+    if (!clean || (emailCheck && emailCheck.email !== clean)) {
       setEmailCheck(null);
-      return;
     }
-
-    debounceRef.current = setTimeout(() => {
-      verifyEmailAddress(clean, editingId);
-    }, 550);
   };
 
   const openCreate = () => {
@@ -178,6 +178,7 @@ export default function UsersPage() {
     setEditingOriginalEmail('');
     setEmailCheck(null);
     setEmailConfirmed(false);
+    setVehiculoSearch('');
     const defaultEmpresaId = isMultiClient
       ? (empresas[0]?.id ? String(empresas[0].id) : '')
       : String(currentUser.empresa_id || '');
@@ -199,6 +200,7 @@ export default function UsersPage() {
     setEditingOriginalEmail((u.email || '').toLowerCase());
     setEmailCheck(null);
     setEmailConfirmed(true);
+    setVehiculoSearch('');
     setForm({
       nombre: u.nombre,
       email: u.email,
@@ -622,401 +624,426 @@ export default function UsersPage() {
         </div>
       </div>
 
-      {/* Modal: Crear / Editar Usuario con Verificación de Correo */}
-      {showModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between p-5 border-b border-slate-200 bg-slate-50/70">
-              <div>
-                <h2 className="text-lg font-bold text-slate-800">
-                  {editingId ? 'Editar Usuario y Asignación' : 'Crear Nuevo Usuario'}
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Define el correo, verifica su disponibilidad y asigna la empresa y rol exactos.
-                </p>
-              </div>
-              <button onClick={() => setShowModal(false)} className="p-1.5 hover:bg-slate-200/70 rounded-lg cursor-pointer">
-                <X size={20} />
-              </button>
+      {/* Modal Horizontal: Crear / Editar Usuario */}
+      {showModal && (() => {
+        const isPropietarioMode = !form.es_global && form.rol === 'propietario';
+        const targetEmpId = isMultiClient ? form.empresa_id : String(currentUser.empresa_id || '');
+        const companyVehicles = vehiculosList.filter(
+          (v) => v.activo !== false && String(v.empresa_id) === String(targetEmpId)
+        );
+        const qVeh = vehiculoSearch.trim().toLowerCase();
+        const filteredCompanyVehicles = companyVehicles.filter((v) => {
+          if (!qVeh) return true;
+          return (
+            (v.placa || '').toLowerCase().includes(qVeh) ||
+            (v.padron || '').toLowerCase().includes(qVeh) ||
+            (v.marca || '').toLowerCase().includes(qVeh) ||
+            (v.modelo || '').toLowerCase().includes(qVeh)
+          );
+        });
+        const selectedSet = new Set((form.vehiculo_ids || []).map(Number));
+        const toggleVeh = (vid) => {
+          setForm((prev) => {
+            const curr = new Set((prev.vehiculo_ids || []).map(Number));
+            if (curr.has(vid)) curr.delete(vid);
+            else curr.add(vid);
+            return { ...prev, vehiculo_ids: Array.from(curr) };
+          });
+        };
+
+        const credentialsBlock = (
+          <div className="space-y-3.5">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Nombre Completo *</label>
+              <input
+                type="text"
+                name="copai_user_fullname"
+                autoComplete="off"
+                value={form.nombre}
+                onChange={(e) => setForm({ ...form, nombre: e.target.value })}
+                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10 transition-colors"
+                placeholder="Ej: Jesús Alfredo Mamani"
+              />
             </div>
 
-            <div className="p-5 space-y-4">
-              {error && (
-                <div className="flex items-start gap-2 p-3 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs font-medium">
-                  <AlertCircle size={16} className="shrink-0 mt-0.5" />
-                  <span>{error}</span>
-                </div>
-              )}
-
-              {/* Aviso de protección si se edita una cuenta principal de Superadmin */}
-              {form.es_global && editingId && (
-                <div className="p-3.5 bg-purple-50 border border-purple-200 rounded-xl text-xs text-purple-900 space-y-1">
-                  <div className="font-bold flex items-center gap-1.5 text-purple-800">
-                    <Lock size={14} /> Cuenta de Superadministrador Global (Dueño de Copai)
-                  </div>
-                  <p className="text-purple-700 leading-relaxed">
-                    Esta cuenta administra toda la plataforma. <strong>No la reemplaces por el correo de un gerente de empresa.</strong> Si deseas crear el usuario de una empresa (como Huayna Roque o Tranzela), cierra esta ventana y usa el botón <strong>"Crear Nuevo Usuario"</strong>.
-                  </p>
-                </div>
-              )}
-
-              {/* 1. Selección de Ámbito: Empresa Cliente vs Superadmin Global */}
-              {isSuperadmin && !editingId && (
-                <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
-                    1. ¿Para quién es esta cuenta?
-                  </label>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => setForm(prev => ({
-                        ...prev,
-                        es_global: false,
-                        rol: prev.rol === 'superadmin' ? 'admin' : prev.rol,
-                        empresa_id: prev.empresa_id || (empresas[0]?.id ? String(empresas[0].id) : '')
-                      }))}
-                      className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-                        !form.es_global
-                          ? 'bg-indigo-50/90 border-indigo-500 ring-2 ring-indigo-500/20'
-                          : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2 font-bold text-xs text-slate-800">
-                        <Building2 size={15} className="text-indigo-600" />
-                        Empresa Cliente
-                      </div>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        Gerente u Operador de una flota
-                      </p>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setForm(prev => ({
-                        ...prev,
-                        es_global: true,
-                        rol: 'superadmin',
-                        empresa_id: ''
-                      }))}
-                      className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-                        form.es_global
-                          ? 'bg-purple-50 border-purple-500 ring-2 ring-purple-500/20'
-                          : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2 font-bold text-xs text-slate-800">
-                        <Shield size={15} className="text-purple-600" />
-                        Copai Central (Dueño)
-                      </div>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        Superadmin con acceso total
-                      </p>
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Selector de Empresa y Rol para cuentas de Empresa Cliente */}
-              {!form.es_global && (
-                <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
-                  {isMultiClient && (
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">
-                        Empresa Asignada *
-                      </label>
-                      <select
-                        value={form.empresa_id || ''}
-                        onChange={(e) => setForm({ ...form, empresa_id: e.target.value, vehiculo_ids: [] })}
-                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                      >
-                        <option value="">-- Seleccionar Empresa Cliente --</option>
-                        {empresas.map(emp => (
-                          <option key={emp.id} value={emp.id}>
-                            {emp.nombre} ({emp.slug}.industriascopai.com)
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      Rol dentro de la Empresa *
-                    </label>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setForm({ ...form, rol: 'admin', vehiculo_ids: [] })}
-                        className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
-                          form.rol === 'admin'
-                            ? 'bg-blue-50 border-blue-500 text-blue-900 ring-2 ring-blue-500/20'
-                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
-                        }`}
-                      >
-                        <p className="text-xs font-bold flex items-center gap-1.5">
-                          <Shield size={13} className="text-blue-600" />
-                          Gerente (Admin)
-                        </p>
-                        <p className="text-[10px] text-slate-500 mt-0.5">
-                          Ve y administra toda la flota
-                        </p>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setForm({ ...form, rol: 'operador', vehiculo_ids: [] })}
-                        className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
-                          form.rol === 'operador'
-                            ? 'bg-emerald-50 border-emerald-500 text-emerald-900 ring-2 ring-emerald-500/20'
-                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
-                        }`}
-                      >
-                        <p className="text-xs font-bold flex items-center gap-1.5">
-                          <User size={13} className="text-emerald-600" />
-                          Operador
-                        </p>
-                        <p className="text-[10px] text-slate-500 mt-0.5">
-                          Monitorea toda la flota y alertas
-                        </p>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setForm({ ...form, rol: 'propietario' })}
-                        className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
-                          form.rol === 'propietario'
-                            ? 'bg-teal-50 border-teal-500 text-teal-900 ring-2 ring-teal-500/20'
-                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
-                        }`}
-                      >
-                        <p className="text-xs font-bold flex items-center gap-1.5">
-                          <Car size={13} className="text-teal-600" />
-                          Propietario
-                        </p>
-                        <p className="text-[10px] text-slate-500 mt-0.5">
-                          Solo ve su(s) propio(s) carro(s)
-                        </p>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Selector multi-vehículo para Propietario de Unidad (1, 2, 3+ carros de esa empresa) */}
-                  {form.rol === 'propietario' && (() => {
-                    const targetEmpId = isMultiClient ? form.empresa_id : String(currentUser.empresa_id || '');
-                    const companyVehicles = vehiculosList.filter(
-                      (v) => v.activo !== false && String(v.empresa_id) === String(targetEmpId)
-                    );
-                    const selectedSet = new Set((form.vehiculo_ids || []).map(Number));
-                    const toggleVeh = (vid) => {
-                      setForm((prev) => {
-                        const curr = new Set((prev.vehiculo_ids || []).map(Number));
-                        if (curr.has(vid)) curr.delete(vid);
-                        else curr.add(vid);
-                        return { ...prev, vehiculo_ids: Array.from(curr) };
-                      });
-                    };
-                    return (
-                      <div className="pt-2 border-t border-slate-200">
-                        <div className="flex items-center justify-between mb-1.5">
-                          <label className="text-xs font-bold text-teal-900 flex items-center gap-1.5">
-                            <Car size={13} className="text-teal-600" />
-                            Vehículo(s) asignado(s) a este Propietario *
-                          </label>
-                          <span className="text-[11px] font-bold text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-full">
-                            {selectedSet.size} seleccionado{selectedSet.size === 1 ? '' : 's'}
-                          </span>
-                        </div>
-                        {!targetEmpId ? (
-                          <p className="text-xs text-slate-500 italic bg-white p-2.5 rounded-lg border border-slate-200">
-                            Primero selecciona la empresa para elegir sus vehículos.
-                          </p>
-                        ) : companyVehicles.length === 0 ? (
-                          <p className="text-xs text-amber-700 bg-amber-50 p-2.5 rounded-lg border border-amber-200">
-                            Esta empresa todavía no tiene vehículos activos registrados.
-                          </p>
-                        ) : (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-40 overflow-y-auto pr-1">
-                            {companyVehicles.map((v) => {
-                              const checked = selectedSet.has(Number(v.id));
-                              return (
-                                <button
-                                  key={v.id}
-                                  type="button"
-                                  onClick={() => toggleVeh(Number(v.id))}
-                                  className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border text-left transition-all cursor-pointer ${
-                                    checked
-                                      ? 'bg-teal-50 border-teal-500 text-teal-900 ring-1 ring-teal-500/30'
-                                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                                  }`}
-                                >
-                                  <span className={`w-4 h-4 rounded flex items-center justify-center flex-shrink-0 border ${
-                                    checked ? 'bg-teal-600 border-teal-600 text-white' : 'border-slate-300 bg-white'
-                                  }`}>
-                                    {checked && <Check size={11} />}
-                                  </span>
-                                  <div className="min-w-0">
-                                    <p className="text-xs font-extrabold font-mono truncate">{v.placa}</p>
-                                    <p className="text-[10px] text-slate-500 truncate">
-                                      {[v.marca, v.modelo, v.padron && v.padron !== 'S/N' ? `Pad. ${v.padron}` : ''].filter(Boolean).join(' · ') || 'Unidad de flota'}
-                                    </p>
-                                  </div>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
-                        <p className="text-[10px] text-slate-500 mt-1.5">
-                          Este usuario verá únicamente los vehículos marcados (puedes marcar 1, 2, 3 o más si es dueño de varias unidades). Si apaga/desbloquea motor se notificará al Superadmin, Gerente y Operadores.
-                        </p>
-                      </div>
-                    );
-                  })()}
-                </div>
-              )}
-
-              {/* Nombre Completo */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Nombre Completo *</label>
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-semibold text-slate-700">Correo Electrónico de Acceso *</label>
+                {checkingEmail && (
+                  <span className="text-[11px] text-slate-500 flex items-center gap-1">
+                    <RefreshCw size={11} className="animate-spin" /> Verificando...
+                  </span>
+                )}
+              </div>
+              <div className="flex gap-2">
                 <input
-                  type="text"
-                  value={form.nombre}
-                  onChange={(e) => setForm({ ...form, nombre: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  placeholder="Ej: Jesús Alfredo Mamani"
+                  type="email"
+                  name="copai_new_account_email"
+                  autoComplete="off"
+                  readOnly={!editingId && !form.email}
+                  onFocus={(e) => e.target.removeAttribute('readonly')}
+                  value={form.email}
+                  disabled={isEditingProtectedSuperadmin}
+                  onChange={(e) => handleEmailChange(e.target.value)}
+                  onBlur={() => verifyEmailAddress(form.email, editingId)}
+                  className={`w-full px-3 py-2 border rounded-lg text-sm placeholder:text-slate-400 focus:outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10 transition-colors ${
+                    isEditingProtectedSuperadmin
+                      ? 'bg-slate-100 text-slate-500 cursor-not-allowed border-slate-200'
+                      : 'bg-white text-slate-800 border-slate-300'
+                  }`}
+                  placeholder="ejemplo.usuario@gmail.com"
                 />
+                {!isEditingProtectedSuperadmin && (
+                  <button
+                    type="button"
+                    onClick={() => verifyEmailAddress(form.email, editingId, true)}
+                    disabled={checkingEmail || !form.email}
+                    className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg border border-slate-200 whitespace-nowrap cursor-pointer disabled:opacity-40 transition-colors"
+                  >
+                    Verificar
+                  </button>
+                )}
               </div>
 
-              {/* Correo Electrónico con Verificación en Tiempo Real */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center justify-between">
-                  <span>Correo Electrónico de Acceso *</span>
-                  {checkingEmail && (
-                    <span className="text-[11px] text-indigo-600 flex items-center gap-1 font-medium">
-                      <RefreshCw size={11} className="animate-spin" /> Verificando correo...
-                    </span>
+              {/* Feedback compacto de 1 línea */}
+              {emailCheck && emailCheck.estado !== 'mismo_correo' && (
+                <div className="mt-1.5">
+                  {!emailCheck.puede_usar && (
+                    <p className="text-xs text-red-600 flex items-center gap-1.5 font-medium">
+                      <AlertCircle size={13} className="shrink-0" />
+                      <span>{emailCheck.mensaje}</span>
+                    </p>
                   )}
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="email"
-                    value={form.email}
-                    disabled={isEditingProtectedSuperadmin}
-                    onChange={(e) => handleEmailChange(e.target.value)}
-                    onBlur={() => verifyEmailAddress(form.email, editingId)}
-                    className={`w-full px-3 py-2 border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 ${
-                      isEditingProtectedSuperadmin ? 'bg-slate-100 text-slate-500 cursor-not-allowed border-slate-200' : 'border-slate-200'
-                    }`}
-                    placeholder="usuario@gmail.com"
-                  />
-                  {!isEditingProtectedSuperadmin && (
-                    <button
-                      type="button"
-                      onClick={() => verifyEmailAddress(form.email, editingId)}
-                      disabled={checkingEmail || !form.email}
-                      className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg border border-slate-200 whitespace-nowrap cursor-pointer disabled:opacity-50"
-                    >
-                      Verificar
-                    </button>
+
+                  {emailCheck.puede_usar && emailCheck.requiere_confirmacion && !emailConfirmed && (
+                    <div className="flex items-center justify-between gap-2 px-2.5 py-2 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900">
+                      <span className="flex items-center gap-1.5">
+                        <AlertTriangle size={13} className="text-amber-600 shrink-0" />
+                        <span>{emailCheck.mensaje}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setEmailConfirmed(true)}
+                        className="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-[11px] rounded-md shrink-0 cursor-pointer"
+                      >
+                        Usar igual
+                      </button>
+                    </div>
+                  )}
+
+                  {emailCheck.puede_usar && (emailConfirmed || !emailCheck.requiere_confirmacion) && (
+                    <p className="text-xs text-emerald-700 flex items-center gap-1.5 font-medium">
+                      <CheckCircle2 size={13} className="text-emerald-600 shrink-0" />
+                      <span>Correo disponible.</span>
+                    </p>
                   )}
                 </div>
+              )}
+            </div>
 
-                {/* Panel de resultado de verificación de correo */}
-                {emailCheck && emailCheck.estado !== 'mismo_correo' && (
-                  <div className="mt-2">
-                    {/* Caso 1: Correo ya existe en el sistema (Superadmin o vinculado a otra empresa) */}
-                    {!emailCheck.puede_usar && (
-                      <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800 space-y-1">
-                        <div className="font-bold flex items-center gap-1.5 text-red-700">
-                          <AlertCircle size={15} className="shrink-0" />
-                          <span>Correo ya vinculado en el sistema</span>
-                        </div>
-                        <p>{emailCheck.mensaje}</p>
-                      </div>
-                    )}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Contraseña {editingId ? '(Opcional)' : '*'}
+              </label>
+              <input
+                type="password"
+                name="copai_new_account_secret"
+                autoComplete="new-password"
+                readOnly={!form.password}
+                onFocus={(e) => e.target.removeAttribute('readonly')}
+                value={form.password}
+                onChange={(e) => setForm({ ...form, password: e.target.value })}
+                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10 transition-colors"
+                placeholder={editingId ? 'Dejar vacío para mantener la actual' : 'Mínimo 6 caracteres'}
+              />
+            </div>
+          </div>
+        );
 
-                    {/* Caso 2: Correo no existe o es nuevo no registrado -> Pide confirmación "¿Desea seguir con este correo?" */}
-                    {emailCheck.puede_usar && emailCheck.requiere_confirmacion && !emailConfirmed && (
-                      <div className={`p-3 rounded-xl border text-xs space-y-2.5 ${
-                        emailCheck.estado === 'no_existe_buzon'
-                          ? 'bg-amber-50 border-amber-300 text-amber-900'
-                          : 'bg-indigo-50/80 border-indigo-200 text-indigo-950'
-                      }`}>
-                        <div className="flex items-start gap-2">
-                          <AlertTriangle size={16} className={`shrink-0 mt-0.5 ${emailCheck.estado === 'no_existe_buzon' ? 'text-amber-600' : 'text-indigo-600'}`} />
-                          <div className="space-y-1">
-                            <p className="font-bold">
-                              {emailCheck.estado === 'no_existe_buzon'
-                                ? '⚠️ Aviso: Este correo no existe como buzón activo'
-                                : 'ℹ️ Verificación de correo nuevo'}
-                            </p>
-                            <p className="leading-relaxed">{emailCheck.mensaje}</p>
+        const roleAndScopeBlock = (
+          <div className="space-y-3.5">
+            {isSuperadmin && !editingId && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">Tipo de cuenta</label>
+                <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => setForm(prev => ({
+                      ...prev,
+                      es_global: false,
+                      rol: prev.rol === 'superadmin' ? 'admin' : prev.rol,
+                      empresa_id: prev.empresa_id || (empresas[0]?.id ? String(empresas[0].id) : '')
+                    }))}
+                    className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      !form.es_global
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    <Building2 size={14} />
+                    Empresa Cliente
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setForm(prev => ({
+                      ...prev,
+                      es_global: true,
+                      rol: 'superadmin',
+                      empresa_id: '',
+                      vehiculo_ids: []
+                    }))}
+                    className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      form.es_global
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    <Shield size={14} />
+                    Copai Central
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {form.es_global && editingId && (
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 space-y-1">
+                <div className="font-semibold flex items-center gap-1.5 text-slate-900">
+                  <Lock size={13} /> Cuenta Principal del Sistema
+                </div>
+                <p className="text-slate-500 leading-relaxed">
+                  Administra toda la plataforma. Para crear usuarios de una empresa usa <strong>Crear Nuevo Usuario</strong>.
+                </p>
+              </div>
+            )}
+
+            {!form.es_global && (
+              <>
+                {isMultiClient && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Empresa Asignada *</label>
+                    <select
+                      value={form.empresa_id || ''}
+                      onChange={(e) => {
+                        setVehiculoSearch('');
+                        setForm({ ...form, empresa_id: e.target.value, vehiculo_ids: [] });
+                      }}
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-medium text-slate-800 focus:outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10"
+                    >
+                      <option value="">-- Seleccionar Empresa --</option>
+                      {empresas.map(emp => (
+                        <option key={emp.id} value={emp.id}>
+                          {emp.nombre}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">Rol dentro de la Empresa *</label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { id: 'admin', label: 'Gerente', desc: 'Administra flota', Icon: Shield },
+                      { id: 'operador', label: 'Operador', desc: 'Monitorea todo', Icon: User },
+                      { id: 'propietario', label: 'Propietario', desc: 'Solo sus carros', Icon: Car },
+                    ].map(({ id, label, desc, Icon }) => {
+                      const active = form.rol === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => setForm(prev => ({
+                            ...prev,
+                            rol: id,
+                            vehiculo_ids: id === 'propietario' ? prev.vehiculo_ids : []
+                          }))}
+                          className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                            active
+                              ? 'bg-slate-900 border-slate-900 text-white shadow-xs'
+                              : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5 text-xs font-bold">
+                            <Icon size={13} className={active ? 'text-white' : 'text-slate-500'} />
+                            <span>{label}</span>
                           </div>
-                        </div>
-                        <div className="flex items-center justify-end gap-2 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => setEmailConfirmed(true)}
-                            className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-lg flex items-center gap-1.5 shadow-xs cursor-pointer"
-                          >
-                            <Check size={13} />
-                            Sí, seguir con este correo y crear normal
-                          </button>
-                        </div>
-                      </div>
-                    )}
+                          <p className={`text-[10px] mt-0.5 ${active ? 'text-slate-300' : 'text-slate-500'}`}>
+                            {desc}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        );
 
-                    {/* Caso 3: Correo verificado o confirmado */}
-                    {emailCheck.puede_usar && (emailConfirmed || !emailCheck.requiere_confirmacion) && (
-                      <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 flex items-center gap-2 font-medium">
-                        <CheckCircle2 size={15} className="text-emerald-600 shrink-0" />
-                        <span>
-                          Correo verificado y confirmado para asignarse a{' '}
-                          <strong>
-                            {form.es_global
-                              ? 'Copai Central (Superadmin)'
-                              : (empresas.find(e => String(e.id) === String(form.empresa_id))?.nombre || 'esta empresa')}
-                          </strong>.
+        return (
+          <div className="fixed inset-0 bg-slate-950/55 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+            <form
+              autoComplete="off"
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSave();
+              }}
+              className={`bg-white rounded-2xl shadow-2xl border border-slate-200 w-full ${
+                isPropietarioMode ? 'max-w-4xl' : 'max-w-3xl'
+              } max-h-[90vh] flex flex-col overflow-hidden`}
+            >
+              {/* Encabezado limpio */}
+              <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-white">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">
+                    {editingId ? 'Editar Usuario' : 'Crear Nuevo Usuario'}
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Configura el rol, credenciales de acceso y unidades asignadas.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowModal(false)}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer transition-colors"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              {/* Cuerpo Horizontal de 2 Columnas */}
+              <div className="p-6 overflow-y-auto space-y-4">
+                {error && (
+                  <div className="flex items-center gap-2 px-3.5 py-2.5 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs font-medium">
+                    <AlertCircle size={15} className="shrink-0" />
+                    <span>{error}</span>
+                  </div>
+                )}
+
+                {isPropietarioMode ? (
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
+                    {/* Columna Izquierda: Empresa, Rol y Credenciales */}
+                    <div className="md:col-span-7 space-y-4">
+                      {roleAndScopeBlock}
+                      <div className="border-t border-slate-200/80 pt-4">
+                        {credentialsBlock}
+                      </div>
+                    </div>
+
+                    {/* Columna Derecha: Panel de Selección Rápida de Vehículos con Buscador */}
+                    <div className="md:col-span-5 bg-slate-50/80 border border-slate-200 rounded-xl p-4 flex flex-col h-full">
+                      <div className="flex items-center justify-between gap-2 mb-2.5">
+                        <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                          <Car size={14} className="text-slate-600" />
+                          Vehículos Asignados *
+                        </label>
+                        <span className="text-[11px] font-semibold text-slate-700 bg-white border border-slate-200 px-2 py-0.5 rounded-full">
+                          {selectedSet.size} {selectedSet.size === 1 ? 'unidad' : 'unidades'}
                         </span>
                       </div>
-                    )}
+
+                      {!targetEmpId ? (
+                        <p className="text-xs text-slate-500 bg-white p-3 rounded-lg border border-slate-200">
+                          Selecciona primero una empresa para listar sus vehículos.
+                        </p>
+                      ) : companyVehicles.length === 0 ? (
+                        <p className="text-xs text-slate-600 bg-white p-3 rounded-lg border border-slate-200">
+                          Esta empresa no tiene vehículos activos registrados.
+                        </p>
+                      ) : (
+                        <>
+                          {/* Buscador rápido de placa / padrón / marca */}
+                          <div className="relative mb-2.5">
+                            <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                            <input
+                              type="text"
+                              value={vehiculoSearch}
+                              onChange={(e) => setVehiculoSearch(e.target.value)}
+                              placeholder="Buscar placa, padrón o marca..."
+                              className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-slate-900"
+                            />
+                          </div>
+
+                          <div className="space-y-1.5 max-h-[260px] overflow-y-auto pr-1">
+                            {filteredCompanyVehicles.length === 0 ? (
+                              <p className="text-xs text-slate-400 text-center py-6">
+                                Sin coincidencias para &quot;{vehiculoSearch}&quot;
+                              </p>
+                            ) : (
+                              filteredCompanyVehicles.map((v) => {
+                                const checked = selectedSet.has(Number(v.id));
+                                return (
+                                  <button
+                                    key={v.id}
+                                    type="button"
+                                    onClick={() => toggleVeh(Number(v.id))}
+                                    className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg border text-left transition-all cursor-pointer ${
+                                      checked
+                                        ? 'bg-white border-slate-900 ring-1 ring-slate-900/15'
+                                        : 'bg-white border-slate-200 hover:border-slate-300'
+                                    }`}
+                                  >
+                                    <span className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border transition-colors ${
+                                      checked ? 'bg-slate-900 border-slate-900 text-white' : 'border-slate-300 bg-white'
+                                    }`}>
+                                      {checked && <Check size={11} />}
+                                    </span>
+                                    <div className="min-w-0 flex-1">
+                                      <p className="text-xs font-bold font-mono text-slate-900 truncate">{v.placa}</p>
+                                      <p className="text-[11px] text-slate-500 truncate">
+                                        {[v.marca, v.modelo, v.padron && v.padron !== 'S/N' ? `Pad. ${v.padron}` : ''].filter(Boolean).join(' · ') || 'Unidad de flota'}
+                                      </p>
+                                    </div>
+                                  </button>
+                                );
+                              })
+                            )}
+                          </div>
+                        </>
+                      )}
+
+                      <p className="text-[11px] text-slate-500 mt-3 leading-relaxed border-t border-slate-200/70 pt-2.5">
+                        Solo verá las unidades marcadas. Si apaga o desbloquea motor se notificará a Central, Gerente y Operadores.
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
+                    {/* Columna Izquierda: Ámbito, Empresa y Rol */}
+                    <div className="bg-slate-50/70 border border-slate-200/90 rounded-xl p-4">
+                      {roleAndScopeBlock}
+                    </div>
+
+                    {/* Columna Derecha: Datos de Acceso */}
+                    <div>
+                      {credentialsBlock}
+                    </div>
                   </div>
                 )}
               </div>
 
-              {/* Contraseña */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Contraseña {editingId ? '(Opcional)' : '*'}
-                </label>
-                <input
-                  type="password"
-                  value={form.password}
-                  onChange={(e) => setForm({ ...form, password: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  placeholder={editingId ? 'Deja en blanco para mantener la contraseña actual' : 'Mínimo 6 caracteres'}
-                />
+              {/* Pie de Modal */}
+              <div className="flex items-center justify-end gap-2.5 px-6 py-3.5 border-t border-slate-200 bg-slate-50/60">
+                <button
+                  type="button"
+                  onClick={() => setShowModal(false)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 rounded-lg cursor-pointer transition-colors"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving || (emailCheck && !emailCheck.puede_usar)}
+                  className="flex items-center gap-1.5 px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg disabled:opacity-45 cursor-pointer transition-colors shadow-xs"
+                >
+                  <Check size={15} />
+                  {saving ? 'Guardando...' : editingId ? 'Guardar Cambios' : 'Crear Usuario'}
+                </button>
               </div>
-            </div>
-
-            <div className="flex justify-end gap-3 p-5 border-t border-slate-200 bg-slate-50/50">
-              <button
-                onClick={() => setShowModal(false)}
-                className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                onClick={handleSave}
-                disabled={saving || (emailCheck && !emailCheck.puede_usar)}
-                className="flex items-center gap-2 px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg disabled:opacity-50 cursor-pointer shadow-sm"
-              >
-                <Check size={16} />
-                {saving ? 'Guardando...' : editingId ? 'Guardar Cambios' : 'Crear Usuario'}
-              </button>
-            </div>
+            </form>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

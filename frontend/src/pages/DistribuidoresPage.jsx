@@ -776,6 +776,10 @@ export default function DistribuidoresPage() {
                       <input
                         required
                         type="email"
+                        name="copai_distribuidor_email"
+                        autoComplete="off"
+                        readOnly={!form.usuario_email}
+                        onFocus={(e) => e.target.removeAttribute('readonly')}
                         value={form.usuario_email}
                         onChange={(e) => setForm({ ...form, usuario_email: e.target.value })}
                         placeholder="ivan@ivansac.com"
@@ -788,6 +792,8 @@ export default function DistribuidoresPage() {
                         required
                         minLength={6}
                         type="text"
+                        name="copai_distribuidor_secret"
+                        autoComplete="off"
                         value={form.usuario_password}
                         onChange={(e) => setForm({ ...form, usuario_password: e.target.value })}
                         placeholder="Mínimo 6 caracteres"
