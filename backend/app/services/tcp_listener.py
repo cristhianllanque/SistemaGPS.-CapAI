@@ -901,6 +901,7 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
                                     "/monitoreo",
                                     f"copai-panic-{vehiculo_id}",
                                     vehiculo_id=vehiculo_id,
+                                    include_superadmins=True,
                                 )
                             )
 
@@ -928,6 +929,7 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
                                     f"/monitoreo?vehiculo={vehiculo_id}",
                                     f"copai-speed-{vehiculo_id}",
                                     vehiculo_id=vehiculo_id,
+                                    include_superadmins=True,
                                 )
                             )
 
@@ -956,6 +958,7 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
                                     "/monitoreo",
                                     f"copai-sabotage-{vehiculo_id}",
                                     vehiculo_id=vehiculo_id,
+                                    include_superadmins=True,
                                 )
                             )
 
@@ -982,6 +985,7 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
                                     "/monitoreo",
                                     f"copai-crash-{vehiculo_id}",
                                     vehiculo_id=vehiculo_id,
+                                    include_superadmins=True,
                                 )
                             )
 
@@ -1010,6 +1014,7 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
                                     "/monitoreo?resguardo_alert=1",
                                     f"copai-jammer-{vehiculo_id}",
                                     vehiculo_id=vehiculo_id,
+                                    include_superadmins=True,
                                 )
                             )
 

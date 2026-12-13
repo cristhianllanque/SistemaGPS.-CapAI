@@ -3,7 +3,7 @@
 // Gestión de Cache Inteligente, Soporte Standalone y Notificaciones Push
 // ==============================================================================
 
-const CACHE_NAME = 'copai-pwa-v3';
+const CACHE_NAME = 'copai-pwa-v4';
 
 // 1. Instalación del Service Worker
 self.addEventListener('install', (event) => {
@@ -39,42 +39,62 @@ self.addEventListener('push', (event) => {
     }
   }
 
-  const options = {
+  const baseOptions = {
     body: data.body,
     icon: data.icon || '/copai-symbol.png',
     badge: data.badge || '/copai-symbol.png',
     silent: false, // Sonido de notificación nativo del teléfono (Android e iOS)
-    vibrate: data.vibrate || [600, 150, 600, 150, 800, 150, 1000],
     tag: `${data.tag || 'copai-vehicle-alert'}-${Date.now()}`,
-    renotify: true,
-    requireInteraction: true,
-    actions: [
-      { action: 'open', title: '🚨 Abrir y Atender Ahora' }
-    ],
     data: {
       url: data.url || '/monitoreo',
       tag: data.tag || ''
     }
   };
 
-  event.waitUntil(
-    Promise.all([
-      self.registration.showNotification(data.title, options),
-      clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
-        for (const client of windowClients) {
-          try {
-            client.postMessage({
-              type: 'COPAI_PUSH_RECEIVED',
-              title: data.title,
-              body: data.body,
-              tag: data.tag || '',
-              url: data.url || '/monitoreo'
-            });
-          } catch (e) {}
-        }
-      })
-    ])
-  );
+  // Opciones extendidas solo si el navegador las soporta (iOS Safari no soporta actions/vibrate y
+  // rechazar showNotification 3 veces provoca que Apple revoque la suscripción push del iPhone)
+  const richOptions = { ...baseOptions };
+  try {
+    if (typeof Notification !== 'undefined' && Notification.prototype) {
+      if ('renotify' in Notification.prototype) richOptions.renotify = true;
+      if ('requireInteraction' in Notification.prototype) richOptions.requireInteraction = true;
+      if ('vibrate' in Notification.prototype) {
+        richOptions.vibrate = data.vibrate || [600, 150, 600, 150, 800, 150, 1000];
+      }
+      if ('actions' in Notification.prototype) {
+        richOptions.actions = [{ action: 'open', title: '🚨 Abrir y Atender Ahora' }];
+      }
+    }
+  } catch (e) {}
+
+  // Apple APNs exige que showNotification SIEMPRE se resuelva en el evento push;
+  // garantizamos fallback mínimo y aislamos postMessage para que jamás falle waitUntil.
+  const showPromise = self.registration
+    .showNotification(data.title, richOptions)
+    .catch(() => self.registration.showNotification(data.title, {
+      body: data.body,
+      icon: '/copai-symbol.png',
+      data: baseOptions.data
+    }));
+
+  const notifyClientsPromise = clients
+    .matchAll({ type: 'window', includeUncontrolled: true })
+    .then((windowClients) => {
+      for (const client of windowClients) {
+        try {
+          client.postMessage({
+            type: 'COPAI_PUSH_RECEIVED',
+            title: data.title,
+            body: data.body,
+            tag: data.tag || '',
+            url: data.url || '/monitoreo'
+          });
+        } catch (e) {}
+      }
+    })
+    .catch(() => {});
+
+  event.waitUntil(Promise.all([showPromise, notifyClientsPromise]));
 });
 
 // 4. Clic en la Notificación (Lleva al usuario directo a la unidad en el mapa)

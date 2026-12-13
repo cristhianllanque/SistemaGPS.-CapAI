@@ -1238,7 +1238,7 @@ class TestFleetLifecycle(unittest.TestCase):
         session_factory = sessionmaker(bind=self.db.get_bind())
         with patch.object(push_service, "SessionLocal", session_factory), \
              patch.object(push_service, "_send_fcm_push", side_effect=lambda tok, *a, **kw: (delivered_tokens.append(tok) or True, False)):
-            # Alerta de V1: debe llegar a Gerente, Operador y Prop1 — JAMÁS a Prop2
+            # Alerta de V1 sin include_superadmins: llega a Gerente, Operador y Prop1 — JAMÁS a Prop2 ni Superadmin
             push_service.send_web_push_sync(
                 empresa_id=self.origin.id,
                 title="SOS TST-001",
@@ -1248,6 +1248,21 @@ class TestFleetLifecycle(unittest.TestCase):
             self.assertEqual(
                 sorted(delivered_tokens),
                 sorted(["token_gerente", "token_operador", "token_prop1"]),
+            )
+
+            # Alerta vehicular crítica real (sabotaje/pánico/choque/jammer) con include_superadmins=True:
+            # llega a Superadmin (con campana activa), Gerente, Operador y Prop1 — JAMÁS a Prop2
+            delivered_tokens.clear()
+            push_service.send_web_push_sync(
+                empresa_id=self.origin.id,
+                title="SABOTAJE TST-001",
+                body="Corte de batería",
+                vehiculo_id=v1.id,
+                include_superadmins=True,
+            )
+            self.assertEqual(
+                sorted(delivered_tokens),
+                sorted(["token_super", "token_gerente", "token_operador", "token_prop1"]),
             )
 
             # Aviso de corte de motor hecho por Prop1: debe llegar a Superadmin, Gerente y Operador — JAMÁS a Prop1 ni Prop2

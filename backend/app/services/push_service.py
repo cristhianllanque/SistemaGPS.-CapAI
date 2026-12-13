@@ -417,13 +417,12 @@ def send_web_push_sync(
                         continue
                 elif user.rol != "superadmin" and not is_company_subscription_active(user.empresa):
                     continue
-            elif allowed_roles is not None or include_superadmins:
+            elif allowed_roles is not None:
                 # Caso 2: Aviso operativo dirigido por rol (ej. Propietario apaga motor -> Superadmin + Gerente + Operador;
                 # Propietario activa escudo -> Gerente + Operador; NUNCA a otros propietarios)
                 is_sa_target = include_superadmins and user.rol == "superadmin"
                 is_emp_role_target = (
-                    allowed_roles is not None
-                    and user.rol in allowed_roles
+                    user.rol in allowed_roles
                     and empresa_id is not None
                     and user.empresa_id is not None
                     and int(user.empresa_id) == int(empresa_id)
@@ -438,6 +437,8 @@ def send_web_push_sync(
                 # - Gerente/Operador de esa empresa_id reciben todas las unidades de su empresa.
                 # - Propietario de esa empresa_id recibe SOLO si vehiculo_id está asignado a él en usuario_vehiculos.
                 # - Distribuidor dueño de esa empresa_id recibe la alerta.
+                # - Superadmin con campana activa recibe alertas vehiculares cuando `include_superadmins=True`.
+                is_sa_target = include_superadmins and user.rol == "superadmin"
                 is_company_user = (
                     empresa_id is not None
                     and user.empresa_id is not None
@@ -452,12 +453,12 @@ def send_web_push_sync(
                     and user.distribuidor_id is not None
                     and int(user.distribuidor_id) == int(target_dist_id)
                 )
-                if not is_company_user and not is_owner_distributor:
+                if not is_sa_target and not is_company_user and not is_owner_distributor:
                     continue
                 if is_owner_distributor:
                     if not is_distributor_subscription_active(user.distribuidor):
                         continue
-                elif user.rol != "superadmin" and not is_company_subscription_active(user.empresa):
+                elif not is_sa_target and user.rol != "superadmin" and not is_company_subscription_active(user.empresa):
                     continue
 
             if sub.endpoint.startswith("fcm://"):
@@ -490,18 +491,31 @@ def send_web_push_sync(
                     data=payload_str,
                     vapid_private_key=priv_key,
                     vapid_claims=dict(VAPID_CLAIMS),
-                    ttl=300,
+                    ttl=1800,
                     headers={"Urgency": "high"},
                 )
                 sent_count += 1
             except WebPushException as ex:
-                status_code = getattr(getattr(ex, "response", None), "status_code", None)
-                if status_code in (400, 401, 403, 404, 410):
+                resp = getattr(ex, "response", None)
+                status_code = getattr(resp, "status_code", None)
+                resp_body = ""
+                try:
+                    resp_body = (getattr(resp, "text", "") or "")[:200]
+                except Exception:
+                    pass
+                ep_host = "apple" if "apple.com" in (sub.endpoint or "") else "web"
+                logger.warning(f"[PUSH] Error {ep_host} uid={user.id} sub={sub.id} HTTP {status_code}: {resp_body or ex}")
+                if status_code in (404, 410):
                     stale_ids.append(sub.id)
-                else:
-                    logger.warning(f"[PUSH] Fallo enviando a endpoint ({status_code}): {ex}")
+                elif status_code in (400, 401, 403) and (
+                    "VapidPkHashMismatch" in resp_body
+                    or "BadDeviceToken" in resp_body
+                    or "Unregistered" in resp_body
+                    or "expired" in resp_body.lower()
+                ):
+                    stale_ids.append(sub.id)
             except Exception as ex:
-                logger.warning(f"[PUSH] Error inesperado enviando push: {ex}")
+                logger.warning(f"[PUSH] Error inesperado enviando push uid={user.id} sub={sub.id}: {ex}")
 
         if stale_ids:
             db.query(models.PushSubscription).filter(
