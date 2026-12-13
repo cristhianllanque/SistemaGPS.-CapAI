@@ -767,6 +767,14 @@ def confirmar_encendido_no_autorizado(
         "tipo": alerta.tipo,
         "fecha_hora": alerta.fecha_hora.isoformat() + "Z",
     }
+    manager.notify_user_sync(
+        current_user.id,
+        {
+            "type": "resguardo_ignition_resolved",
+            "vehiculo_id": vehiculo.id,
+            "alerta": out,
+        },
+    )
     return out
 
 

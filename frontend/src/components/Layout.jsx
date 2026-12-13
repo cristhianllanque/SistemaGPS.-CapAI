@@ -140,6 +140,43 @@ export default function Layout() {
     });
   }, []);
 
+  // Reconciliar si el usuario confirmó "Sí, fui yo" en otro dispositivo (ej. celular) mientras esta pestaña estuvo inactiva
+  useEffect(() => {
+    if (!ignitionNotice?.vehiculo_id) return;
+    const vId = Number(ignitionNotice.vehiculo_id);
+    let cancelled = false;
+    const syncResguardoState = async () => {
+      const activeTok = localStorage.getItem('token');
+      if (!activeTok) return;
+      try {
+        const { data } = await axios.get(`${API_BASE_URL}/api/vehiculos/${vId}`, {
+          headers: { Authorization: `Bearer ${activeTok}` },
+          timeout: 5000,
+        });
+        if (!cancelled && data && data.modo_resguardo === false) {
+          ignitionDismissedAtRef.current[vId] = Date.now();
+          updateVehicleResguardoInAllFleetCaches(vId, { modo_resguardo: false });
+          siren.stop();
+          setIgnitionNotice((curr) => (curr && Number(curr.vehiculo_id) === vId ? null : curr));
+        }
+      } catch {
+        // Silencioso
+      }
+    };
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') syncResguardoState();
+    };
+    window.addEventListener('focus', syncResguardoState);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    const interval = setInterval(syncResguardoState, 8000);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', syncResguardoState);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+      clearInterval(interval);
+    };
+  }, [ignitionNotice?.vehiculo_id]);
+
   const applyAlertResolved = useCallback((msg) => {
     if (!msg) return;
     const resolvedIds = new Set(
@@ -820,8 +857,37 @@ export default function Layout() {
     } else if (lastJsonMessage.type === 'resguardo_updated') {
       if (lastJsonMessage.vehiculo_id) {
         updateVehicleResguardoInAllFleetCaches(lastJsonMessage.vehiculo_id, lastJsonMessage);
+        if (lastJsonMessage.modo_resguardo === false) {
+          const vId = Number(lastJsonMessage.vehiculo_id);
+          ignitionDismissedAtRef.current[vId] = Date.now();
+          setIgnitionNotice((curr) => {
+            if (curr && Number(curr.vehiculo_id) === vId) {
+              siren.stop();
+              return null;
+            }
+            return curr;
+          });
+        }
       }
       emitLiveSync(lastJsonMessage);
+    } else if (lastJsonMessage.type === 'resguardo_ignition_resolved') {
+      const vId = Number(lastJsonMessage.vehiculo_id);
+      if (vId) {
+        ignitionDismissedAtRef.current[vId] = Date.now();
+        setIgnitionNotice((curr) => (curr && Number(curr.vehiculo_id) === vId ? null : curr));
+      }
+      if (lastJsonMessage.alerta?.id) {
+        dismissedAlertIdsRef.current.add(`${Number(lastJsonMessage.alerta.id)}:${lastJsonMessage.alerta.fecha_hora || ''}`);
+        setTrackingAlert(lastJsonMessage.alerta);
+        setTrackingMuted(true);
+        emitLiveSync({
+          type: 'resguardo_tracking_started',
+          entity: 'alertas',
+          vehiculo_id: vId,
+          alerta: lastJsonMessage.alerta,
+        });
+      }
+      siren.stop();
     } else if (lastJsonMessage.type === 'resguardo_ignition_notice') {
       // Aviso suave con campanilla amable (sin sirena estridente): el usuario elige "¿Fuiste tú?"
       if (bellEnabled) {
@@ -841,6 +907,10 @@ export default function Layout() {
       });
     } else if (lastJsonMessage.type === 'resguardo_alert') {
       dismissedAlertIdsRef.current.delete(Number(lastJsonMessage.alerta_id));
+      if (lastJsonMessage.vehiculo_id) {
+        const vId = Number(lastJsonMessage.vehiculo_id);
+        setIgnitionNotice((curr) => (curr && Number(curr.vehiculo_id) === vId ? null : curr));
+      }
       const isJam = lastJsonMessage.tipo === 'jammer';
       if (bellEnabled) {
         siren.startResguardoAlert();
