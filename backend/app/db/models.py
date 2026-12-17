@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, Column, Integer, String, ForeignKey, Float, DateTime, Enum, BigInteger, Text, SmallInteger, Date, Index
+from sqlalchemy import Boolean, Column, Integer, String, ForeignKey, Float, Double, DateTime, Enum, BigInteger, Text, SmallInteger, Date, Index
 from sqlalchemy.orm import relationship
 from sqlalchemy.dialects.mysql import DATETIME as MySQLDateTime
 from app.db.database import Base
@@ -159,8 +159,8 @@ class LecturaGPS(Base):
     __tablename__ = "lecturas_gps"
     id = Column(BigInteger, primary_key=True, index=True, autoincrement=True)
     vehiculo_id = Column(Integer, ForeignKey("vehiculos.id"), index=True)
-    latitud = Column(Float, nullable=False)
-    longitud = Column(Float, nullable=False)
+    latitud = Column(Double, nullable=False)
+    longitud = Column(Double, nullable=False)
     velocidad = Column(SmallInteger)
     ignicion = Column(Boolean)
     boton_panico = Column(Boolean)
@@ -180,8 +180,8 @@ class AlertaPanico(Base):
     __tablename__ = "alertas_panico"
     id = Column(BigInteger, primary_key=True, index=True, autoincrement=True)
     vehiculo_id = Column(Integer, ForeignKey("vehiculos.id"), index=True)
-    latitud = Column(Float, nullable=False)
-    longitud = Column(Float, nullable=False)
+    latitud = Column(Double, nullable=False)
+    longitud = Column(Double, nullable=False)
     estado = Column(Enum('pendiente', 'atendida', 'falsa_alarma'), default='pendiente', index=True)
     tipo = Column(String(50), default='panico')
     velocidad = Column(SmallInteger, nullable=True)
@@ -222,8 +222,8 @@ class UsuarioResguardo(Base):
     usuario_id = Column(Integer, ForeignKey("usuarios.id"), nullable=False, index=True)
     vehiculo_id = Column(Integer, ForeignKey("vehiculos.id"), nullable=False, index=True)
     activo = Column(Boolean, default=True, nullable=False)
-    lat = Column(Float, nullable=True)
-    lng = Column(Float, nullable=True)
+    lat = Column(Double, nullable=True)
+    lng = Column(Double, nullable=True)
     radio_m = Column(Integer, default=20)
     ignicion_al_activar = Column(Boolean, default=False)
     activado_at = Column(DateTime, default=datetime.utcnow)

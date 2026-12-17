@@ -183,13 +183,18 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
         batch_had_normal_power = bool(prev_live_snapshot.get("had_normal_power"))
         last_valid_lat = prev_live_snapshot.get("latitud")
         last_valid_lng = prev_live_snapshot.get("longitud")
+        last_valid_ts = prev_live_snapshot.get("timestamp_dt")
         if last_valid_lat is None or last_valid_lng is None or (last_valid_lat == 0 and last_valid_lng == 0):
-            last_db_pos = db.query(models.LecturaGPS.latitud, models.LecturaGPS.longitud).filter(
+            last_db_pos = db.query(
+                models.LecturaGPS.latitud,
+                models.LecturaGPS.longitud,
+                models.LecturaGPS.timestamp,
+            ).filter(
                 models.LecturaGPS.vehiculo_id == vehiculo_id,
                 (models.LecturaGPS.latitud != 0) | (models.LecturaGPS.longitud != 0)
             ).order_by(models.LecturaGPS.timestamp.desc()).first()
             if last_db_pos:
-                last_valid_lat, last_valid_lng = last_db_pos[0], last_db_pos[1]
+                last_valid_lat, last_valid_lng, last_valid_ts = last_db_pos[0], last_db_pos[1], last_db_pos[2]
         # Identificar el último índice del lote que tiene posición GPS válida antigua (caché flash)
         # para distinguir entre registros históricos viejos sin fix y paquetes EN VIVO bajo techo con reloj RTC desincronizado.
         last_old_valid_idx = -1
@@ -198,7 +203,7 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
             if ts_chk is not None and ts_chk.tzinfo is not None:
                 ts_chk = ts_chk.astimezone(timezone.utc).replace(tzinfo=None)
             pos_chk = (
-                rec_chk.get("satellites", 0) > 0
+                int(rec_chk.get("satellites", 0) or 0) >= 4
                 and -90 <= rec_chk.get("latitude", 0) <= 90 and -180 <= rec_chk.get("longitude", 0) <= 180
                 and (rec_chk.get("latitude", 0) != 0 or rec_chk.get("longitude", 0) != 0)
             )
@@ -212,8 +217,14 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
             if ts is not None and ts.tzinfo is not None:
                 ts = ts.astimezone(timezone.utc).replace(tzinfo=None)
 
+            io_dict = r.get('io_dict') or {}
+            sats = int(r.get("satellites", 0) or 0)
+            hdop_raw = io_dict.get(182)
+            # AVL ID 182 = GNSS HDOP (x10). Ej: 12 => 1.2 (excelente), >45 => >4.5 (rebote severo bajo techo/concreto).
+            hdop_ok = (hdop_raw is None) or (int(hdop_raw) <= 0) or (int(hdop_raw) <= 45)
             posicion_valida = (
-                r.get("satellites", 0) > 0
+                sats >= 4
+                and hdop_ok
                 and -90 <= r["latitude"] <= 90 and -180 <= r["longitude"] <= 180
                 and (r["latitude"] != 0 or r["longitude"] != 0)
             )
@@ -240,22 +251,87 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
             bateria_ext_v = r.get('bateria_ext')
             bateria_int_v = r.get('bateria_int')
             bateria_pct = r.get('bateria_porcentaje')
-            io_dict = r.get('io_dict', {})
             # En modelos de 5 pines (FMC920/FMB920) el SOS entra por AIN1 (AVL ID 9 >= 8000mV);
             # en modelos de 12 pines (FMC130/FMC150/FMC650) solo por DIN2 (AVL ID 2), dejando AIN1 libre para sensores.
             raw_panic = bool(r.get('boton_panico')) or (is_5pin_920_model and bool(r.get('boton_panico_ain1')))
             is_panic_triggered = raw_panic and has_panic_button_enabled
 
+            eff_lat = r["latitude"]
+            eff_lng = r["longitude"]
+            eff_speed = int(r.get("speed") or 0)
             if posicion_valida:
-                last_valid_lat = r["latitude"]
-                last_valid_lng = r["longitude"]
-            alert_lat = r["latitude"] if posicion_valida else (last_valid_lat if last_valid_lat is not None else r["latitude"])
-            alert_lng = r["longitude"] if posicion_valida else (last_valid_lng if last_valid_lng is not None else r["longitude"])
+                # Filtro Anti-Drift / Anti-Telaraña bajo techo (cocheras / edificios de concreto):
+                # Si el acelerómetro Teltonika (AVL 240=0) confirma que el equipo está inmóvil (sin remolque),
+                # congelamos la última coordenada válida en vez de guardar rebotes multipath ni picos Doppler.
+                is_towing_raw = bool(r.get("remolque_towing")) or bool(io_dict.get(246))
+                has_movement_io = (240 in io_dict)
+                movement_zero = has_movement_io and (int(io_dict.get(240) or 0) == 0)
+                is_chronological_live = (not is_historical_buffered) and (last_valid_ts is None or ts >= last_valid_ts)
+                if (
+                    is_chronological_live
+                    and last_valid_lat is not None
+                    and last_valid_lng is not None
+                    and (last_valid_lat != 0 or last_valid_lng != 0)
+                ):
+                    jump_m = _haversine_meters(last_valid_lat, last_valid_lng, eff_lat, eff_lng)
+                    dt_prev_s = abs((ts - last_valid_ts).total_seconds()) if last_valid_ts else 999999.0
+                    clean_open_sky_reloc = (
+                        (
+                            sats >= 10
+                            and hdop_raw is not None
+                            and 0 < int(hdop_raw) <= 12
+                            and jump_m > 50
+                            and dt_prev_s > 600
+                        )
+                        or (jump_m > 600 and dt_prev_s > 300)
+                    )
+                    within_indoor_cone = (jump_m <= 600) or (dt_prev_s <= 180)
+                    stationary_indoor_drift = (
+                        movement_zero
+                        and eff_speed == 0
+                        and not is_towing_raw
+                        and jump_m > 0
+                        and within_indoor_cone
+                        and not clean_open_sky_reloc
+                    )
+                    indoor_doppler_ghost = (
+                        movement_zero
+                        and (not r.get("ignicion"))
+                        and 0 < eff_speed <= 15
+                        and not is_towing_raw
+                        and sats < 8
+                        and within_indoor_cone
+                        and not clean_open_sky_reloc
+                    )
+                    fallback_weak_drift = (
+                        (not has_movement_io)
+                        and eff_speed == 0
+                        and not is_towing_raw
+                        and sats < 6
+                        and jump_m > 30
+                        and 0 < dt_prev_s <= 120
+                    )
+                    if stationary_indoor_drift or indoor_doppler_ghost or fallback_weak_drift:
+                        eff_lat = last_valid_lat
+                        eff_lng = last_valid_lng
+                        if indoor_doppler_ghost:
+                            eff_speed = 0
+                    else:
+                        last_valid_lat = eff_lat
+                        last_valid_lng = eff_lng
+                        last_valid_ts = ts
+                elif is_chronological_live:
+                    last_valid_lat = eff_lat
+                    last_valid_lng = eff_lng
+                    last_valid_ts = ts
+
+            alert_lat = eff_lat if posicion_valida else (last_valid_lat if last_valid_lat is not None else eff_lat)
+            alert_lng = eff_lng if posicion_valida else (last_valid_lng if last_valid_lng is not None else eff_lng)
             lectura = models.LecturaGPS(
                 vehiculo_id=vehiculo_id,
-                latitud=r['latitude'],
-                longitud=r['longitude'],
-                velocidad=r['speed'],
+                latitud=eff_lat,
+                longitud=eff_lng,
+                velocidad=eff_speed,
                 ignicion=r['ignicion'],
                 boton_panico=is_panic_triggered,
                 bateria_ext=bateria_ext_v,
@@ -303,7 +379,7 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
             # 2. Exceso de velocidad informativo (> limite_velocidad configurado por empresa/usuario)
             # Solo avisa 1 vez cada 10 minutos por vehículo (sin pedir "Atender"); si sigue superando dentro de
             # los 10 min, actualiza silenciosamente la velocidad máxima alcanzada sin enviar spam.
-            curr_speed = r.get('speed') or 0
+            curr_speed = eff_speed
             if curr_speed > limite_velocidad:
                 cooldown_cutoff = ts - timedelta(seconds=SPEED_ALERT_COOLDOWN_SECONDS)
                 alerta_speed_reciente = db.query(models.AlertaPanico).filter(
@@ -488,7 +564,7 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
                     d_m = 0.0
                     if posicion_valida and ur.lat is not None and ur.lng is not None:
                         radio_m = float(ur.radio_m or 20)
-                        d_m = _haversine_meters(ur.lat, ur.lng, r["latitude"], r["longitude"])
+                        d_m = _haversine_meters(ur.lat, ur.lng, eff_lat, eff_lng)
                         if d_m > radio_m:
                             left_zone = True
                     effective_towing = is_towing and not (just_unplugged_stationary and not left_zone)

@@ -12,7 +12,7 @@ from reportlab.lib.styles import getSampleStyleSheet
 
 from app.api.deps import get_db, get_current_user, get_allowed_empresa_ids, get_allowed_vehiculo_ids
 from app.db import models
-from app.api.vehiculos import haversine, parse_filter_to_naive_utc
+from app.api.vehiculos import haversine, parse_filter_to_naive_utc, sanitize_route_points
 
 router = APIRouter()
 
@@ -84,16 +84,17 @@ def get_reporte_consolidado(
         velocidad_maxima = 0
         tiempo_encendido_min = 0.0
 
-        for i, lec in enumerate(lecturas):
-            velocidad_maxima = max(velocidad_maxima, lec.velocidad or 0)
+        cleaned_pts = sanitize_route_points(lecturas)
+        for i, pt in enumerate(cleaned_pts):
+            velocidad_maxima = max(velocidad_maxima, pt["velocidad"])
                 
             if i > 0:
-                prev_lec = lecturas[i-1]
-                dist = haversine(prev_lec.latitud, prev_lec.longitud, lec.latitud, lec.longitud)
+                prev_pt = cleaned_pts[i - 1]
+                dist = haversine(prev_pt["latitud"], prev_pt["longitud"], pt["latitud"], pt["longitud"])
                 distancia_total += dist
                 
-                dt_mins = (lec.timestamp - prev_lec.timestamp).total_seconds() / 60.0
-                if 0 < dt_mins <= 15.0 and prev_lec.ignicion:
+                dt_mins = (pt["timestamp"] - prev_pt["timestamp"]).total_seconds() / 60.0
+                if 0 < dt_mins <= 15.0 and prev_pt["ignicion"]:
                     tiempo_encendido_min += dt_mins
 
         # Get alerts breakdown by type (strictly separating Panic from Sabotage and Overspeed)

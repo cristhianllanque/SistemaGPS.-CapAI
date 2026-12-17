@@ -1403,3 +1403,152 @@ class TestFleetLifecycle(unittest.TestCase):
                 sorted(delivered_tokens),
                 sorted(["token_super", "token_gerente", "token_operador"]),
             )
+
+    def test_gnss_quality_and_stationary_anti_drift_filter_preserves_real_trips(self):
+        self.link(self.first)
+        t0 = self.first.gps_asignado_at + timedelta(seconds=5)
+
+        # 1) Posición inicial válida con buena señal GNSS (12 sats, HDOP 1.0)
+        base_rec = {
+            "timestamp": t0,
+            "latitude": -15.466012,
+            "longitude": -70.150023,
+            "satellites": 12,
+            "speed": 0,
+            "ignicion": False,
+            "bateria_ext": 12.6,
+            "io_dict": {240: 0, 182: 10},
+        }
+        res_base = tcp_listener.save_records_to_db(self.device_id, self.imei, [base_rec])
+        self.assertAlmostEqual(res_base["lectura"]["latitud"], -15.466012, places=6)
+
+        # Activar Modo Resguardo para verificar que el rebote indoor NO dispare falsa alarma de 20m
+        user_a = models.Usuario(nombre="Dueño Prueba", email="dueno_drift@test.pe", password_hash="x", rol="admin", empresa_id=self.origin.id)
+        self.db.add(user_a)
+        self.db.commit()
+        vehiculos.toggle_modo_resguardo(
+            self.first.id,
+            schemas.VehiculoResguardoToggle(activo=True, radio_m=20),
+            self.db,
+            user_a,
+        )
+
+        # 2) Paquete degradado por bajo techo: < 4 satélites o HDOP > 4.5 (AVL 182 = 60) -> NO se guarda en lecturas_gps
+        weak_sats = {
+            "timestamp": t0 + timedelta(seconds=10),
+            "latitude": -15.464100,
+            "longitude": -70.152300,
+            "satellites": 3,
+            "speed": 0,
+            "ignicion": True,
+            "bateria_ext": 12.5,
+            "io_dict": {240: 0, 182: 20},
+        }
+        bad_hdop = {
+            "timestamp": t0 + timedelta(seconds=20),
+            "latitude": -15.464100,
+            "longitude": -70.152300,
+            "satellites": 5,
+            "speed": 0,
+            "ignicion": False,
+            "bateria_ext": 12.5,
+            "io_dict": {240: 0, 182: 60},
+        }
+        r_weak = tcp_listener.save_records_to_db(self.device_id, self.imei, [weak_sats])
+        r_hdop = tcp_listener.save_records_to_db(self.device_id, self.imei, [bad_hdop])
+        self.assertIsNone(r_weak["lectura"]["latitud"])
+        self.assertTrue(r_weak["lectura"]["ignicion"])  # telemetría viva (Motor ON) se conserva
+        self.assertIsNone(r_hdop["lectura"]["latitud"])
+        self.assertEqual(self.db.query(models.LecturaGPS).filter_by(vehiculo_id=self.first.id).count(), 1)
+
+        # 3) Rebote estacionario bajo techo (AVL 240=0, vel=0, salto 110m) + pico Doppler indoor (vel=6, ign=False, sats=5)
+        indoor_drift = {
+            "timestamp": t0 + timedelta(seconds=40),
+            "latitude": -15.465000,
+            "longitude": -70.150023,
+            "satellites": 5,
+            "speed": 0,
+            "ignicion": False,
+            "io_dict": {240: 0, 182: 22},
+        }
+        doppler_ghost = {
+            "timestamp": t0 + timedelta(seconds=60),
+            "latitude": -15.465500,
+            "longitude": -70.149600,
+            "satellites": 5,
+            "speed": 6,
+            "ignicion": False,
+            "io_dict": {240: 0, 182: 25},
+        }
+        r_drift = tcp_listener.save_records_to_db(self.device_id, self.imei, [indoor_drift, doppler_ghost])
+        self.assertAlmostEqual(r_drift["lectura"]["latitud"], -15.466012, places=6)
+        self.assertAlmostEqual(r_drift["lectura"]["longitud"], -70.150023, places=6)
+        self.assertEqual(r_drift["lectura"]["velocidad"], 0)
+        self.assertIsNone(r_drift["resguardo_alert_info"])
+
+        # 4) Viaje real en marcha (AVL 240=1, ign=True, vel=35 km/h) -> se registra fielmente sin alteración
+        trip_1 = {
+            "timestamp": t0 + timedelta(seconds=90),
+            "latitude": -15.464500,
+            "longitude": -70.150023,
+            "satellites": 12,
+            "speed": 35,
+            "ignicion": True,
+            "io_dict": {240: 1, 182: 10},
+        }
+        trip_2 = {
+            "timestamp": t0 + timedelta(seconds=120),
+            "latitude": -15.463000,
+            "longitude": -70.150023,
+            "satellites": 13,
+            "speed": 40,
+            "ignicion": True,
+            "io_dict": {240: 1, 182: 9},
+        }
+        r_trip = tcp_listener.save_records_to_db(self.device_id, self.imei, [trip_1, trip_2])
+        self.assertAlmostEqual(r_trip["lectura"]["latitud"], -15.463000, places=6)
+        self.assertEqual(r_trip["lectura"]["velocidad"], 40)
+
+        start = (t0 - timedelta(minutes=5)).isoformat() + "Z"
+        end = (t0 + timedelta(minutes=5)).isoformat() + "Z"
+        hist_trip = vehiculos.get_historial(self.first.id, start, end, self.db, self.admin)
+        self.assertGreater(hist_trip["estadisticas"]["distancia_km"], 0.30)
+        self.assertEqual(hist_trip["estadisticas"]["velocidad_maxima"], 40)
+
+        # 5) Telaraña histórica preexistente en BD (como MZC-987: vel=0 + ráfaga Doppler ign=False vel=10,11,6) -> 0.0 km limpio
+        spider_base = t0 + timedelta(hours=2)
+        spider_rows = [
+            models.LecturaGPS(vehiculo_id=self.second.id, latitud=-15.4661, longitud=-70.1500, velocidad=0, ignicion=False, timestamp=spider_base),
+            models.LecturaGPS(vehiculo_id=self.second.id, latitud=-15.4664, longitud=-70.1497, velocidad=0, ignicion=False, timestamp=spider_base + timedelta(seconds=20)),
+            models.LecturaGPS(vehiculo_id=self.second.id, latitud=-15.4662, longitud=-70.1500, velocidad=10, ignicion=False, timestamp=spider_base + timedelta(seconds=30)),
+            models.LecturaGPS(vehiculo_id=self.second.id, latitud=-15.4663, longitud=-70.1499, velocidad=11, ignicion=False, timestamp=spider_base + timedelta(seconds=40)),
+            models.LecturaGPS(vehiculo_id=self.second.id, latitud=-15.4663, longitud=-70.1500, velocidad=6, ignicion=False, timestamp=spider_base + timedelta(seconds=50)),
+            models.LecturaGPS(vehiculo_id=self.second.id, latitud=-15.4655, longitud=-70.1503, velocidad=0, ignicion=False, timestamp=spider_base + timedelta(seconds=70)),
+            models.LecturaGPS(vehiculo_id=self.second.id, latitud=-15.4667, longitud=-70.1498, velocidad=0, ignicion=False, timestamp=spider_base + timedelta(seconds=90)),
+        ]
+        self.db.add_all(spider_rows)
+        self.db.commit()
+
+        s_start = (spider_base - timedelta(minutes=2)).isoformat() + "Z"
+        s_end = (spider_base + timedelta(minutes=5)).isoformat() + "Z"
+        hist_clean = vehiculos.get_historial(self.second.id, s_start, s_end, self.db, self.admin)
+        self.assertEqual(hist_clean["estadisticas"]["distancia_km"], 0.0)
+        self.assertEqual(hist_clean["estadisticas"]["velocidad_maxima"], 0)
+        rep = reportes.get_reporte_consolidado(s_start, s_end, "json", None, self.db, self.admin)
+        row_second = next(r for r in rep["data"] if r["Placa"] == self.second.placa)
+        self.assertEqual(row_second["Km Totales"], 0.0)
+
+        # 6) Remolque real con motor apagado (> 200m desplazado con ign=False) SÍ se conserva en el historial
+        tow_base = spider_base + timedelta(hours=2)
+        tow_rows = [
+            models.LecturaGPS(vehiculo_id=self.second.id, latitud=-15.4660, longitud=-70.1500, velocidad=0, ignicion=False, timestamp=tow_base),
+            models.LecturaGPS(vehiculo_id=self.second.id, latitud=-15.4650, longitud=-70.1500, velocidad=12, ignicion=False, timestamp=tow_base + timedelta(seconds=30)),
+            models.LecturaGPS(vehiculo_id=self.second.id, latitud=-15.4635, longitud=-70.1500, velocidad=14, ignicion=False, timestamp=tow_base + timedelta(seconds=60)),
+            models.LecturaGPS(vehiculo_id=self.second.id, latitud=-15.4635, longitud=-70.1500, velocidad=0, ignicion=False, timestamp=tow_base + timedelta(seconds=90)),
+        ]
+        self.db.add_all(tow_rows)
+        self.db.commit()
+        t_start = (tow_base - timedelta(minutes=1)).isoformat() + "Z"
+        t_end = (tow_base + timedelta(minutes=5)).isoformat() + "Z"
+        hist_tow = vehiculos.get_historial(self.second.id, t_start, t_end, self.db, self.admin)
+        self.assertGreater(hist_tow["estadisticas"]["distancia_km"], 0.25)

@@ -576,6 +576,106 @@ def haversine(lat1, lon1, lat2, lon2):
     c = 2 * math.asin(math.sqrt(a))
     return R * c
 
+
+def sanitize_route_points(lecturas):
+    """
+    Filtro conservador anti-telaraña (GPS drift en estacionamiento / cocheras techadas)
+    para Historial de Rutas y Reportes:
+      Paso 1: Neutraliza ráfagas fantasma de velocidad Doppler bajo techo con motor APAGADO
+              (ignición=False, 0 < vel <= 15 km/h, rodeadas de vel==0) que no desplazan más de 120m
+              ni duran más de 180s (un remolque real supera 120m o 15 km/h y se conserva íntegro).
+      Paso 2:
+        - Si el vehículo está detenido (vel == 0 antes, ahora y después) y la coordenada rebota
+          dentro del cono multipath (<= 600m o salto en <= 180s), ancla la posición de parqueo.
+        - Si ocurre un salto físicamente imposible (> 220 km/h implícitos cuando vel < 120 km/h),
+          descarta el salto para no trazar líneas rectas atravesando manzanas.
+    En viajes reales en circulación (ignición ON / velocidad > 0 sostenida) conserva cada punto 100% fiel.
+    """
+    n = len(lecturas)
+    if n == 0:
+        return []
+
+    raw_lats = [float(l.latitud) for l in lecturas]
+    raw_lngs = [float(l.longitud) for l in lecturas]
+    vels = [int(l.velocidad or 0) for l in lecturas]
+    igns = [bool(l.ignicion) for l in lecturas]
+    tss = [l.timestamp for l in lecturas]
+
+    # Paso 1: Detectar y neutralizar micro-ráfagas Doppler fantasma con motor apagado (<= 120m de radio)
+    idx = 0
+    while idx < n:
+        if not igns[idx] and 0 < vels[idx] <= 15:
+            start = idx
+            while idx < n and (not igns[idx]) and 0 < vels[idx] <= 15:
+                idx += 1
+            end = idx - 1
+            has_prev_stop = (start > 0 and vels[start - 1] == 0)
+            has_next_stop = (end == n - 1 or vels[end + 1] == 0)
+            if has_prev_stop and has_next_stop:
+                ref_lat, ref_lng = raw_lats[start - 1], raw_lngs[start - 1]
+                dur_s = (tss[end] - tss[start - 1]).total_seconds()
+                max_span_m = max(
+                    haversine(ref_lat, ref_lng, raw_lats[k], raw_lngs[k]) * 1000.0
+                    for k in range(start, end + 1)
+                )
+                end_span_m = (
+                    haversine(ref_lat, ref_lng, raw_lats[end + 1], raw_lngs[end + 1]) * 1000.0
+                    if end + 1 < n
+                    else 0.0
+                )
+                if 0 <= dur_s <= 180.0 and max_span_m <= 120.0 and end_span_m <= 120.0:
+                    for k in range(start, end + 1):
+                        vels[k] = 0
+        else:
+            idx += 1
+
+    # Paso 2: Anclaje estacionario anti-rebote y descarte de saltos telepáticos imposibles
+    cleaned = []
+    anchor_lat = None
+    anchor_lng = None
+    anchor_ts = None
+    anchor_vel = 0
+
+    for i, lec in enumerate(lecturas):
+        lat = raw_lats[i]
+        lng = raw_lngs[i]
+        vel = vels[i]
+        ign = igns[i]
+        ts = tss[i]
+
+        if anchor_lat is not None and anchor_lng is not None and anchor_ts is not None:
+            dist_km = haversine(anchor_lat, anchor_lng, lat, lng)
+            dt_sec = (ts - anchor_ts).total_seconds()
+            next_vel = vels[i + 1] if i + 1 < n else 0
+
+            # Regla A: Rebote estacionario (0 km/h consecutivo dentro del cono multipath <= 600m o salto rápido)
+            if vel == 0 and anchor_vel == 0 and next_vel == 0:
+                if dist_km <= 0.6 or (0 <= dt_sec <= 180 and dist_km > 0.05):
+                    lat, lng = anchor_lat, anchor_lng
+            # Regla B: Salto telepático imposible (> 220 km/h implícitos sin velocidad reportada acorde)
+            elif dt_sec > 0 and dist_km > 0.05:
+                implied_kmh = dist_km / (dt_sec / 3600.0)
+                if implied_kmh > 220.0 and vel < 120:
+                    lat, lng = anchor_lat, anchor_lng
+
+        anchor_lat = lat
+        anchor_lng = lng
+        anchor_ts = ts
+        anchor_vel = vel
+
+        cleaned.append({
+            "latitud": lat,
+            "longitud": lng,
+            "velocidad": vel,
+            "ignicion": ign,
+            "bateria_ext": lec.bateria_ext,
+            "bateria_int": lec.bateria_int,
+            "bateria_porcentaje": lec.bateria_porcentaje,
+            "timestamp": ts,
+        })
+
+    return cleaned
+
 @router.put("/{vehiculo_id}/resguardo")
 def toggle_modo_resguardo(
     vehiculo_id: int,
@@ -1225,49 +1325,42 @@ def get_historial(
             "paradas": []
         }
 
-    for i, lec in enumerate(lecturas):
-        coordenadas.append({
-            "latitud": lec.latitud,
-            "longitud": lec.longitud,
-            "velocidad": lec.velocidad or 0,
-            "ignicion": bool(lec.ignicion),
-            "bateria_ext": lec.bateria_ext,
-            "bateria_int": lec.bateria_int,
-            "bateria_porcentaje": lec.bateria_porcentaje,
-            "timestamp": lec.timestamp
-        })
+    cleaned_points = sanitize_route_points(lecturas)
+
+    for i, pt in enumerate(cleaned_points):
+        coordenadas.append(pt)
         
-        velocidad_maxima = max(velocidad_maxima, lec.velocidad or 0)
+        velocidad_maxima = max(velocidad_maxima, pt["velocidad"])
             
         if i > 0:
-            prev_lec = lecturas[i-1]
-            # Calculate distance
-            dist = haversine(prev_lec.latitud, prev_lec.longitud, lec.latitud, lec.longitud)
+            prev_pt = cleaned_points[i - 1]
+            # Calculate distance (libre de saltos fantasma de parqueo bajo techo)
+            dist = haversine(prev_pt["latitud"], prev_pt["longitud"], pt["latitud"], pt["longitud"])
             distancia_total += dist
             
             # Time difference in minutes (cap telemetry gaps > 15 min so signal loss doesn't inflate engine hours)
-            dt_mins = (lec.timestamp - prev_lec.timestamp).total_seconds() / 60.0
+            dt_mins = (pt["timestamp"] - prev_pt["timestamp"]).total_seconds() / 60.0
             
-            if 0 < dt_mins <= 15.0 and prev_lec.ignicion:
+            if 0 < dt_mins <= 15.0 and prev_pt["ignicion"]:
                 tiempo_encendido_minutos += dt_mins
                 
         # Stop logic: If speed is 0 or ignition is false
-        is_stopped = lec.velocidad == 0 or not lec.ignicion
+        is_stopped = pt["velocidad"] == 0 or not pt["ignicion"]
         
         if is_stopped:
             if stop_start_time is None:
-                stop_start_time = lec.timestamp
-                stop_lat = lec.latitud
-                stop_lon = lec.longitud
+                stop_start_time = pt["timestamp"]
+                stop_lat = pt["latitud"]
+                stop_lon = pt["longitud"]
         else:
             if stop_start_time is not None:
-                duracion = (lec.timestamp - stop_start_time).total_seconds() / 60.0
+                duracion = (pt["timestamp"] - stop_start_time).total_seconds() / 60.0
                 if duracion >= 3.0: # Only count stops longer than 3 minutes
                     paradas.append({
                         "latitud": stop_lat,
                         "longitud": stop_lon,
                         "timestamp_inicio": stop_start_time,
-                        "timestamp_fin": lec.timestamp,
+                        "timestamp_fin": pt["timestamp"],
                         "duracion_minutos": round(duracion, 2)
                     })
                 stop_start_time = None
