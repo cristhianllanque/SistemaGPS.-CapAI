@@ -16,7 +16,9 @@ def get_alertas_pendientes(
     estado: Optional[str] = None,
     empresa_id: Optional[int] = None,
     db: Session = Depends(get_db), 
-    current_user: models.Usuario = Depends(get_current_user)
+    current_user: models.Usuario = Depends(get_current_user),
+    scope: Optional[str] = None,
+    distribuidor_id: Optional[int] = None,
 ):
     query = db.query(models.AlertaPanico).options(
         joinedload(models.AlertaPanico.usuario_atendio)
@@ -38,10 +40,21 @@ def get_alertas_pendientes(
         if not vehiculos_empresa:
             return []
         query = query.filter(models.AlertaPanico.vehiculo_id.in_(vehiculos_empresa))
-    elif empresa_id:
-        vehiculos_empresa = [v.id for v in db.query(models.Vehiculo.id).filter(
-            models.Vehiculo.empresa_id == empresa_id
-        ).all()]
+    else:
+        # Superadmin: por defecto en alertas activas/emergencias SOLO atiende clientes directos CopAI
+        # (las alertas de Socios Distribuidores las gestiona cada socio; se auditan con scope/distribuidor_id).
+        veh_q = db.query(models.Vehiculo.id).join(models.Empresa, models.Vehiculo.empresa_id == models.Empresa.id)
+        if empresa_id:
+            veh_q = veh_q.filter(models.Vehiculo.empresa_id == empresa_id)
+        elif distribuidor_id is not None:
+            veh_q = veh_q.filter(models.Empresa.distribuidor_id == distribuidor_id)
+        else:
+            eff_scope = (scope or "copai").lower().strip()
+            if eff_scope == "copai":
+                veh_q = veh_q.filter(models.Empresa.distribuidor_id.is_(None))
+            elif eff_scope == "distribuidores":
+                veh_q = veh_q.filter(models.Empresa.distribuidor_id.isnot(None))
+        vehiculos_empresa = [v[0] for v in veh_q.all()]
         if not vehiculos_empresa:
             return []
         query = query.filter(models.AlertaPanico.vehiculo_id.in_(vehiculos_empresa))
@@ -78,12 +91,18 @@ def get_alertas_pendientes(
             data.usuario_atendio_nombre = a.usuario_atendio.nombre
             
         vehiculo = db.query(models.Vehiculo).options(
-            joinedload(models.Vehiculo.conductor)
+            joinedload(models.Vehiculo.conductor),
+            joinedload(models.Vehiculo.empresa).joinedload(models.Empresa.distribuidor),
         ).filter(models.Vehiculo.id == a.vehiculo_id).first()
         if vehiculo:
             data.placa = vehiculo.placa
             if vehiculo.conductor:
                 data.conductor_nombre = vehiculo.conductor.nombre
+            if vehiculo.empresa:
+                data.empresa_nombre = vehiculo.empresa.nombre
+                data.distribuidor_id = vehiculo.empresa.distribuidor_id
+                if vehiculo.empresa.distribuidor:
+                    data.distribuidor_nombre = vehiculo.empresa.distribuidor.nombre
         result.append(data)
     return result
 
@@ -92,7 +111,9 @@ def get_alertas_pendientes(
 def get_alertas_historial(
     empresa_id: Optional[int] = None,
     db: Session = Depends(get_db), 
-    current_user: models.Usuario = Depends(get_current_user)
+    current_user: models.Usuario = Depends(get_current_user),
+    scope: Optional[str] = None,
+    distribuidor_id: Optional[int] = None,
 ):
     query = db.query(models.AlertaPanico).options(
         joinedload(models.AlertaPanico.usuario_atendio)
@@ -114,10 +135,19 @@ def get_alertas_historial(
         if not vehiculos_empresa:
             return []
         query = query.filter(models.AlertaPanico.vehiculo_id.in_(vehiculos_empresa))
-    elif empresa_id:
-        vehiculos_empresa = [v.id for v in db.query(models.Vehiculo.id).filter(
-            models.Vehiculo.empresa_id == empresa_id
-        ).all()]
+    else:
+        veh_q = db.query(models.Vehiculo.id).join(models.Empresa, models.Vehiculo.empresa_id == models.Empresa.id)
+        if empresa_id:
+            veh_q = veh_q.filter(models.Vehiculo.empresa_id == empresa_id)
+        elif distribuidor_id is not None:
+            veh_q = veh_q.filter(models.Empresa.distribuidor_id == distribuidor_id)
+        elif scope:
+            eff_scope = scope.lower().strip()
+            if eff_scope == "copai":
+                veh_q = veh_q.filter(models.Empresa.distribuidor_id.is_(None))
+            elif eff_scope == "distribuidores":
+                veh_q = veh_q.filter(models.Empresa.distribuidor_id.isnot(None))
+        vehiculos_empresa = [v[0] for v in veh_q.all()]
         if not vehiculos_empresa:
             return []
         query = query.filter(models.AlertaPanico.vehiculo_id.in_(vehiculos_empresa))
@@ -145,12 +175,18 @@ def get_alertas_historial(
             data.usuario_atendio_nombre = a.usuario_atendio.nombre
             
         vehiculo = db.query(models.Vehiculo).options(
-            joinedload(models.Vehiculo.conductor)
+            joinedload(models.Vehiculo.conductor),
+            joinedload(models.Vehiculo.empresa).joinedload(models.Empresa.distribuidor),
         ).filter(models.Vehiculo.id == a.vehiculo_id).first()
         if vehiculo:
             data.placa = vehiculo.placa
             if vehiculo.conductor:
                 data.conductor_nombre = vehiculo.conductor.nombre
+            if vehiculo.empresa:
+                data.empresa_nombre = vehiculo.empresa.nombre
+                data.distribuidor_id = vehiculo.empresa.distribuidor_id
+                if vehiculo.empresa.distribuidor:
+                    data.distribuidor_nombre = vehiculo.empresa.distribuidor.nombre
         result.append(data)
     return result
 

@@ -440,16 +440,27 @@ def send_web_push_sync(
                 elif user.rol != "superadmin" and not is_company_subscription_active(user.empresa):
                     continue
             elif allowed_roles is not None:
-                # Caso 2: Aviso operativo dirigido por rol (ej. Propietario apaga motor -> Superadmin + Gerente + Operador;
-                # Propietario activa escudo -> Gerente + Operador; NUNCA a otros propietarios)
-                is_sa_target = include_superadmins and user.rol == "superadmin"
+                # Caso 2: Aviso operativo dirigido por rol (ej. Propietario apaga motor -> Superadmin/Distribuidor + Gerente + Operador;
+                # Propietario activa escudo -> Gerente + Operador; NUNCA a otros propietarios).
+                # Independencia SaaS: si la empresa pertenece a un Socio Distribuidor (`target_dist_id is not None`),
+                # las notificaciones van al Socio Distribuidor y JAMÁS bombardean al Superadmin.
+                is_sa_target = include_superadmins and target_dist_id is None and user.rol == "superadmin"
+                is_dist_target = (
+                    include_superadmins
+                    and target_dist_id is not None
+                    and user.rol == "distribuidor"
+                    and user.distribuidor_id is not None
+                    and int(user.distribuidor_id) == int(target_dist_id)
+                )
                 is_emp_role_target = (
                     user.rol in allowed_roles
                     and empresa_id is not None
                     and user.empresa_id is not None
                     and int(user.empresa_id) == int(empresa_id)
                 )
-                if not is_sa_target and not is_emp_role_target:
+                if not is_sa_target and not is_dist_target and not is_emp_role_target:
+                    continue
+                if is_dist_target and not is_distributor_subscription_active(user.distribuidor):
                     continue
                 if is_emp_role_target and not is_company_subscription_active(user.empresa):
                     continue
@@ -458,9 +469,10 @@ def send_web_push_sync(
                 # Aislamiento estricto:
                 # - Gerente/Operador de esa empresa_id reciben todas las unidades de su empresa.
                 # - Propietario de esa empresa_id recibe SOLO si vehiculo_id está asignado a él en usuario_vehiculos.
-                # - Distribuidor dueño de esa empresa_id recibe la alerta.
-                # - Superadmin con campana activa recibe alertas vehiculares cuando `include_superadmins=True`.
-                is_sa_target = include_superadmins and user.rol == "superadmin"
+                # - Distribuidor dueño de esa empresa_id recibe la alerta (independencia total).
+                # - Superadmin recibe alertas vehiculares SOLO de clientes directos CopAI (`target_dist_id is None`),
+                #   JAMÁS de carteras de Socios Distribuidores.
+                is_sa_target = include_superadmins and target_dist_id is None and user.rol == "superadmin"
                 is_company_user = (
                     empresa_id is not None
                     and user.empresa_id is not None

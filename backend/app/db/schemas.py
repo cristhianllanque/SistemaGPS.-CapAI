@@ -554,6 +554,9 @@ class AlertaPanicoOut(BaseModel):
     fecha_hora: UTCDateTime
     placa: Optional[str] = None
     conductor_nombre: Optional[str] = None
+    empresa_nombre: Optional[str] = None
+    distribuidor_id: Optional[int] = None
+    distribuidor_nombre: Optional[str] = None
     usuario_atendio_id: Optional[int] = None
     observaciones_atencion: Optional[str] = None
     fecha_atencion: OptionalUTCDateTime = None

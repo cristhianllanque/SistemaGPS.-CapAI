@@ -4,7 +4,7 @@ from datetime import timedelta
 from typing import List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.api.deps import get_db, require_role
 from app.api.empresas import DIAS_POR_PLAN, calcular_fecha_vencimiento_inicial, calcular_info_suscripcion, hoy_peru
@@ -203,12 +203,79 @@ def obtener_detalle_distribuidor(
             "ultima_conexion": (d.ultima_conexion.isoformat() + "Z") if d.ultima_conexion else None,
         })
 
+    # Alertas recientes de toda la cartera de este Distribuidor (supervisión silenciosa Superadmin)
+    veh_ids = [int(v.id) for v in veh_rows]
+    veh_map = {int(v.id): v for v in veh_rows}
+    alertas_list = []
+    alertas_pendientes_count = 0
+    comandos_motor_list = []
+    if veh_ids:
+        al_rows = (
+            db.query(models.AlertaPanico)
+            .options(joinedload(models.AlertaPanico.usuario_atendio))
+            .filter(models.AlertaPanico.vehiculo_id.in_(veh_ids))
+            .order_by(models.AlertaPanico.fecha_hora.desc())
+            .limit(80)
+            .all()
+        )
+        for a in al_rows:
+            v_ref = veh_map.get(int(a.vehiculo_id))
+            if a.estado == "pendiente" and a.tipo != "exceso_velocidad":
+                alertas_pendientes_count += 1
+            alertas_list.append({
+                "id": a.id,
+                "vehiculo_id": a.vehiculo_id,
+                "placa": v_ref.placa if v_ref else "—",
+                "empresa_nombre": v_ref.empresa.nombre if (v_ref and v_ref.empresa) else "—",
+                "conductor_nombre": v_ref.conductor.nombre if (v_ref and v_ref.conductor) else None,
+                "tipo": a.tipo or "panico",
+                "estado": a.estado,
+                "velocidad": a.velocidad,
+                "latitud": a.latitud,
+                "longitud": a.longitud,
+                "observaciones_atencion": a.observaciones_atencion,
+                "usuario_atendio_nombre": a.usuario_atendio.nombre if a.usuario_atendio else None,
+                "fecha_hora": (a.fecha_hora.isoformat() + "Z") if a.fecha_hora else None,
+                "fecha_atencion": (a.fecha_atencion.isoformat() + "Z") if a.fecha_atencion else None,
+            })
+
+        cmd_rows = (
+            db.query(models.ComandoGPS)
+            .options(joinedload(models.ComandoGPS.usuario))
+            .filter(
+                models.ComandoGPS.vehiculo_id.in_(veh_ids),
+                models.ComandoGPS.accion.in_(["apagar_motor", "encender_motor"]),
+            )
+            .order_by(models.ComandoGPS.created_at.desc())
+            .limit(50)
+            .all()
+        )
+        for c in cmd_rows:
+            v_ref = veh_map.get(int(c.vehiculo_id))
+            comandos_motor_list.append({
+                "id": c.id,
+                "vehiculo_id": c.vehiculo_id,
+                "placa": v_ref.placa if v_ref else "—",
+                "empresa_nombre": v_ref.empresa.nombre if (v_ref and v_ref.empresa) else "—",
+                "accion": c.accion,
+                "comando": c.comando,
+                "estado": c.estado,
+                "respuesta_gps": c.respuesta_gps,
+                "velocidad_al_solicitar": c.velocidad_al_solicitar,
+                "usuario_nombre": c.usuario.nombre if c.usuario else "Usuario",
+                "created_at": (c.created_at.isoformat() + "Z") if c.created_at else None,
+                "executed_at": (c.executed_at.isoformat() + "Z") if c.executed_at else None,
+            })
+
     return {
         "distribuidor": dist_out.model_dump(),
         "empresas": empresas_list,
         "particulares": particulares_list,
         "vehiculos": vehiculos_list,
         "dispositivos": dispositivos_list,
+        "alertas": alertas_list,
+        "alertas_pendientes_count": alertas_pendientes_count,
+        "comandos_motor": comandos_motor_list,
     }
 
 
@@ -464,3 +531,45 @@ def retirar_dispositivo_de_distribuidor(
     dev.estado = "disponible"
     db.commit()
     return {"message": f"Dispositivo {dev.imei} devuelto al almacén central de CopAI"}
+
+
+@router.post("/{distribuidor_id}/retirar-dispositivos")
+def retirar_dispositivos_masivo(
+    distribuidor_id: int,
+    payload: schemas.DistribuidorAsignarDispositivos,
+    db: Session = Depends(get_db),
+    current_user: models.Usuario = Depends(require_role(["superadmin"])),
+):
+    """Devuelve múltiples dispositivos GPS no vinculados del stock del Distribuidor al almacén central CopAI."""
+    if not payload.dispositivo_ids:
+        raise HTTPException(status_code=400, detail="Selecciona al menos un dispositivo GPS para devolver")
+
+    devices = (
+        db.query(models.Dispositivo)
+        .filter(
+            models.Dispositivo.id.in_(payload.dispositivo_ids),
+            models.Dispositivo.distribuidor_id == distribuidor_id,
+        )
+        .all()
+    )
+    if not devices:
+        raise HTTPException(status_code=404, detail="No se encontraron dispositivos válidos en este distribuidor")
+
+    removed = 0
+    for dev in devices:
+        veh = db.query(models.Vehiculo).filter(models.Vehiculo.dispositivo_id == dev.id, models.Vehiculo.activo == True).first()
+        if veh:
+            raise HTTPException(
+                status_code=400,
+                detail=f"El GPS {dev.imei} está instalado en la unidad {veh.placa}. Desvincúlalo primero.",
+            )
+        dev.distribuidor_id = None
+        dev.empresa_id = None
+        dev.estado = "disponible"
+        removed += 1
+
+    db.commit()
+    return {
+        "message": f"Se devolvieron {removed} dispositivo(s) GPS al almacén central de CopAI",
+        "retirados": removed,
+    }

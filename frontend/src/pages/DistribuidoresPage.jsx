@@ -4,9 +4,21 @@ import axios from 'axios';
 import {
   Store, Plus, Radio, Building2, Car, Truck, CheckCircle2, XCircle,
   PauseCircle, PlayCircle, Upload, Search, KeyRound, Mail, Phone,
-  ShieldCheck, Calendar, Edit2, X, Copy, Check, ArrowRightLeft, Trash2, Zap, Eye, MapPin
+  ShieldCheck, Calendar, Edit2, X, Copy, Check, ArrowRightLeft, Trash2, Zap, Eye, MapPin,
+  AlertTriangle, Lock, Unlock, Clock
 } from 'lucide-react';
 import { API_BASE_URL as API, getAssetUrl } from '../config';
+import { formatPeruDateTime } from '../utils/peruTime';
+
+const ALERT_TYPE_META = {
+  panico: { label: 'Botón de Pánico SOS', cls: 'bg-red-100 text-red-800 border-red-200' },
+  sabotaje: { label: 'Sabotaje Batería', cls: 'bg-orange-100 text-orange-800 border-orange-200' },
+  choque: { label: 'Posible Choque / Caída', cls: 'bg-fuchsia-100 text-fuchsia-800 border-fuchsia-200' },
+  jammer: { label: 'Posible Jammer', cls: 'bg-violet-100 text-violet-800 border-violet-200' },
+  movimiento_resguardo: { label: 'Movimiento en Resguardo', cls: 'bg-indigo-100 text-indigo-800 border-indigo-200' },
+  encendido_no_autorizado: { label: 'Encendido No Autorizado', cls: 'bg-rose-100 text-rose-800 border-rose-200' },
+  exceso_velocidad: { label: 'Exceso de Velocidad', cls: 'bg-amber-100 text-amber-800 border-amber-200' },
+};
 
 const COLOR_PRESETS = [
   '#0F172A', '#1E40AF', '#0D9488', '#7C3AED', '#DC2626', '#D97706', '#059669', '#0284C7'
@@ -46,20 +58,27 @@ export default function DistribuidoresPage() {
   const [pendingLogoFile, setPendingLogoFile] = useState(null);
   const [pendingLogoPreview, setPendingLogoPreview] = useState('');
 
-  // Modal de Stock GPS (Asignar / Retirar dispositivos del Distribuidor)
+  // Modal de Stock GPS (Asignar / Retirar dispositivos del Distribuidor en masa)
   const [stockModalDist, setStockModalDist] = useState(null);
   const [centralStock, setCentralStock] = useState([]);
   const [distStock, setDistStock] = useState([]);
   const [selectedDeviceIds, setSelectedDeviceIds] = useState([]);
+  const [selectedReturnIds, setSelectedReturnIds] = useState([]);
   const [stockLoading, setStockLoading] = useState(false);
   const [stockSearch, setStockSearch] = useState('');
+  const [stockModelFilter, setStockModelFilter] = useState('all');
+  const [stockFeatureFilter, setStockFeatureFilter] = useState('all');
+  const [distStockSearch, setDistStockSearch] = useState('');
+  const [distStockStatus, setDistStockStatus] = useState('all');
   const [assigning, setAssigning] = useState(false);
+  const [returning, setReturning] = useState(false);
 
-  // Modal de Ver Detalle (Ojo Superadmin: vehículos, clientes y stock GPS del distribuidor)
+  // Modal de Ver Detalle (Ojo Superadmin: vehículos, clientes, stock GPS, alertas y comandos de motor)
   const [detailModalDist, setDetailModalDist] = useState(null);
   const [detailData, setDetailData] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailTab, setDetailTab] = useState('vehiculos');
+  const [detailAlertFilter, setDetailAlertFilter] = useState('all');
 
   const authHeaders = { headers: { Authorization: `Bearer ${token}` } };
 
@@ -238,6 +257,7 @@ export default function DistribuidoresPage() {
   const openDetailModal = async (dist, initialTab = 'vehiculos') => {
     setDetailModalDist(dist);
     setDetailTab(initialTab);
+    setDetailAlertFilter('all');
     setDetailData(null);
     setDetailLoading(true);
     try {
@@ -253,7 +273,12 @@ export default function DistribuidoresPage() {
   const openStockModal = async (dist) => {
     setStockModalDist(dist);
     setSelectedDeviceIds([]);
+    setSelectedReturnIds([]);
     setStockSearch('');
+    setStockModelFilter('all');
+    setStockFeatureFilter('all');
+    setDistStockSearch('');
+    setDistStockStatus('all');
     setStockLoading(true);
     try {
       const [centralRes, distRes] = await Promise.all([
@@ -303,6 +328,25 @@ export default function DistribuidoresPage() {
     }
   };
 
+  const handleBulkReturnDevices = async () => {
+    if (!stockModalDist || selectedReturnIds.length === 0) return;
+    setReturning(true);
+    try {
+      const { data } = await axios.post(
+        `${API}/api/distribuidores/${stockModalDist.id}/retirar-dispositivos`,
+        { dispositivo_ids: selectedReturnIds },
+        authHeaders
+      );
+      showToast(data?.message || 'Dispositivos devueltos al almacén central CopAI.');
+      await openStockModal(stockModalDist);
+      fetchDistribuidores();
+    } catch (err) {
+      showToast(err?.response?.data?.detail || 'No se pudieron devolver los GPS', 'err');
+    } finally {
+      setReturning(false);
+    }
+  };
+
   const copyText = (text, key) => {
     navigator.clipboard?.writeText(text);
     setCopiedKey(key);
@@ -327,15 +371,44 @@ export default function DistribuidoresPage() {
     );
   });
 
+  const availableCentralModels = Array.from(
+    new Set(centralStock.map((d) => (d.modelo || '').trim()).filter(Boolean))
+  ).sort();
+
   const filteredCentralStock = centralStock.filter((d) => {
+    if (stockModelFilter !== 'all' && (d.modelo || '').trim() !== stockModelFilter) return false;
+    if (stockFeatureFilter === 'corte' && !d.tiene_corte_motor) return false;
+    if (stockFeatureFilter === 'panico' && !d.tiene_boton_panico) return false;
     const q = stockSearch.trim().toLowerCase();
     if (!q) return true;
     return (
       (d.imei || '').toLowerCase().includes(q) ||
       (d.modelo || '').toLowerCase().includes(q) ||
-      (d.numero_serie || '').toLowerCase().includes(q)
+      (d.numero_serie || '').toLowerCase().includes(q) ||
+      (d.numero_sim || '').toLowerCase().includes(q) ||
+      (d.iccid_sim || '').toLowerCase().includes(q)
     );
   });
+
+  const filteredDistStock = distStock.filter((d) => {
+    const inUse = Boolean(d.vehiculo_placa);
+    if (distStockStatus === 'disponibles' && inUse) return false;
+    if (distStockStatus === 'instalados' && !inUse) return false;
+    const q = distStockSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      (d.imei || '').toLowerCase().includes(q) ||
+      (d.modelo || '').toLowerCase().includes(q) ||
+      (d.vehiculo_placa || '').toLowerCase().includes(q) ||
+      (d.empresa_nombre || '').toLowerCase().includes(q) ||
+      (d.numero_sim || '').toLowerCase().includes(q)
+    );
+  });
+
+  const selectFirstNFromFiltered = (count) => {
+    const ids = filteredCentralStock.slice(0, count).map((d) => d.id);
+    setSelectedDeviceIds(ids);
+  };
 
   return (
     <div className="p-4 md:p-6 w-full space-y-5">
@@ -890,375 +963,737 @@ export default function DistribuidoresPage() {
         </div>
       )}
 
-      {/* MODAL: Ver Detalle Completo del Distribuidor (Superadmin Eye View) */}
-      {detailModalDist && (
-        <div
-          onClick={() => setDetailModalDist(null)}
-          className="fixed inset-0 z-[126] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
-        >
+      {/* MODAL: Ver Detalle Completo del Distribuidor (Supervisión Silenciosa Superadmin) */}
+      {detailModalDist && (() => {
+        const allDistAlerts = Array.isArray(detailData?.alertas) ? detailData.alertas : [];
+        const pendingAlertsCount = detailData?.alertas_pendientes_count ?? 0;
+        const filteredDistAlerts = allDistAlerts.filter((a) => {
+          if (detailAlertFilter === 'pendientes') return a.estado === 'pendiente' && a.tipo !== 'exceso_velocidad';
+          if (detailAlertFilter === 'atendidas') return a.estado !== 'pendiente' || a.tipo === 'exceso_velocidad';
+          return true;
+        });
+        const distMotorCmds = Array.isArray(detailData?.comandos_motor) ? detailData.comandos_motor : [];
+
+        return (
           <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[88vh] flex flex-col overflow-hidden"
+            onClick={() => setDetailModalDist(null)}
+            className="fixed inset-0 z-[126] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5"
           >
-            {/* Cabecera */}
-            <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between gap-3 flex-shrink-0">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-11 h-11 rounded-xl bg-white p-1 flex items-center justify-center overflow-hidden flex-shrink-0">
-                  {detailModalDist.logo_url ? (
-                    <img
-                      src={getAssetUrl(detailModalDist.logo_url)}
-                      alt={detailModalDist.nombre}
-                      className="w-full h-full object-contain"
-                    />
-                  ) : (
-                    <Store size={20} style={{ color: detailModalDist.color_primario || '#0F172A' }} />
-                  )}
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-6xl h-[88vh] flex flex-col overflow-hidden"
+            >
+              {/* Cabecera */}
+              <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between gap-3 flex-shrink-0">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-11 h-11 rounded-xl bg-white p-1 flex items-center justify-center overflow-hidden flex-shrink-0">
+                    {detailModalDist.logo_url ? (
+                      <img
+                        src={getAssetUrl(detailModalDist.logo_url)}
+                        alt={detailModalDist.nombre}
+                        className="w-full h-full object-contain"
+                      />
+                    ) : (
+                      <Store size={20} style={{ color: detailModalDist.color_primario || '#0F172A' }} />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-base font-black truncate">{detailModalDist.nombre}</h2>
+                    <p className="text-[11px] text-slate-400 truncate">
+                      Supervisión silenciosa Superadmin · {detailModalDist.usuario_principal_email || 'Socio SaaS'} (sus alertas NO suenan en tu cuenta)
+                    </p>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <h2 className="text-base font-black truncate">{detailModalDist.nombre}</h2>
-                  <p className="text-[11px] text-slate-400 truncate">
-                    Vista de supervisión Superadmin · {detailModalDist.usuario_principal_email || 'Socio SaaS'}
-                  </p>
-                </div>
-              </div>
 
-              <div className="flex items-center gap-2 flex-shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const distId = detailModalDist.id;
-                    setDetailModalDist(null);
-                    navigate(`/monitoreo?distribuidor=${distId}`);
-                  }}
-                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <MapPin size={13} />
-                  <span className="hidden sm:inline">Ver en Mapa</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDetailModalDist(null)}
-                  className="p-1.5 text-slate-400 hover:text-white cursor-pointer"
-                >
-                  <X size={18} />
-                </button>
-              </div>
-            </div>
-
-            {/* Pestañas */}
-            <div className="px-5 pt-3 pb-2 border-b border-slate-200 bg-slate-50 flex items-center gap-2 flex-wrap flex-shrink-0">
-              {[
-                { key: 'vehiculos', label: `Vehículos (${detailData?.vehiculos?.length ?? detailModalDist.total_vehiculos ?? 0})`, icon: Truck },
-                { key: 'clientes', label: `Clientes (${(detailData?.empresas?.length ?? 0) + (detailData?.particulares?.length ?? 0) || ((detailModalDist.total_empresas || 0) + (detailModalDist.total_particulares || 0))})`, icon: Building2 },
-                { key: 'dispositivos', label: `Stock GPS (${detailData?.dispositivos?.length ?? detailModalDist.total_dispositivos ?? 0})`, icon: Radio },
-              ].map((t) => (
-                <button
-                  key={t.key}
-                  type="button"
-                  onClick={() => setDetailTab(t.key)}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
-                    detailTab === t.key
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  <t.icon size={13} />
-                  <span>{t.label}</span>
-                </button>
-              ))}
-            </div>
-
-            {/* Contenido */}
-            <div className="p-5 overflow-y-auto flex-1">
-              {detailLoading ? (
-                <p className="text-center py-10 text-sm text-slate-400">Cargando información de {detailModalDist.nombre}...</p>
-              ) : !detailData ? (
-                <p className="text-center py-10 text-sm text-rose-500">No se pudo cargar el detalle.</p>
-              ) : detailTab === 'vehiculos' ? (
-                detailData.vehiculos.length === 0 ? (
-                  <div className="text-center py-10 text-slate-400 space-y-2">
-                    <Truck size={36} className="mx-auto opacity-30" />
-                    <p className="text-sm font-bold text-slate-600">Este distribuidor aún no tiene vehículos registrados</p>
-                    <p className="text-xs">Cuando {detailModalDist.nombre} cree sus clientes y vincule sus GPS, aparecerán aquí en tiempo real.</p>
-                  </div>
-                ) : (
-                  <div className="space-y-2.5">
-                    {detailData.vehiculos.map((v) => (
-                      <div key={v.id} className="p-3.5 rounded-xl border border-slate-200 bg-white flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className={`w-2 h-2 rounded-full ${v.online ? 'bg-emerald-500 animate-pulse' : 'bg-slate-300'}`} />
-                            <span className="font-mono font-black text-slate-900 text-sm">{v.placa}</span>
-                            <span className="text-xs text-slate-500">{[v.marca, v.modelo, v.color].filter(Boolean).join(' · ') || v.tipo}</span>
-                            {v.motor_cortado && (
-                              <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-bold">Motor Bloqueado</span>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-2 text-xs text-slate-500 mt-1 flex-wrap">
-                            <span className="font-semibold text-slate-700">Cliente: {v.empresa_nombre}</span>
-                            <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-bold uppercase">{v.empresa_tipo}</span>
-                            {v.imei && <span className="font-mono text-[11px] text-sky-700">IMEI: {v.imei} ({v.modelo_gps})</span>}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <span className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
-                            v.motor_cortado
-                              ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                              : v.online
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : 'bg-slate-100 text-slate-500'
-                          }`}>
-                            {v.motor_cortado
-                              ? '🔒 Bloqueado'
-                              : v.online
-                              ? (v.velocidad > 0 ? `${v.velocidad} km/h` : v.ignicion ? 'Motor ON' : 'En línea')
-                              : 'Sin señal'}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setDetailModalDist(null);
-                              navigate(`/monitoreo?vehiculo=${v.id}`);
-                            }}
-                            className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-indigo-600 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <MapPin size={12} />
-                            <span>Mapa</span>
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )
-              ) : detailTab === 'clientes' ? (
-                detailData.empresas.length === 0 && detailData.particulares.length === 0 ? (
-                  <div className="text-center py-10 text-slate-400 space-y-2">
-                    <Building2 size={36} className="mx-auto opacity-30" />
-                    <p className="text-sm font-bold text-slate-600">Aún no ha registrado empresas ni clientes particulares</p>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {[...detailData.empresas, ...detailData.particulares].map((c) => (
-                      <div key={c.id} className="p-3.5 rounded-xl border border-slate-200 bg-white flex items-center justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-bold text-slate-900 text-sm truncate">{c.nombre}</span>
-                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${c.tipo === 'particular' ? 'bg-teal-50 text-teal-700 border border-teal-200' : 'bg-indigo-50 text-indigo-700 border border-indigo-200'}`}>
-                              {c.tipo === 'particular' ? 'Particular' : 'Empresa'}
-                            </span>
-                          </div>
-                          <p className="text-xs text-slate-500 mt-0.5">
-                            {c.documento ? `Doc: ${c.documento} · ` : ''}
-                            {c.telefono ? `Tel: ${c.telefono} · ` : ''}
-                            <strong>{c.total_vehiculos}</strong> vehículo(s)
-                          </p>
-                        </div>
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${c.activo ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>
-                          {c.activo ? 'Activo' : 'Pausa'}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )
-              ) : detailData.dispositivos.length === 0 ? (
-                <div className="text-center py-10 text-slate-400 space-y-3">
-                  <Radio size={36} className="mx-auto opacity-30" />
-                  <p className="text-sm font-bold text-slate-600">Sin dispositivos GPS en stock</p>
+                <div className="flex items-center gap-2 flex-shrink-0">
                   <button
                     type="button"
                     onClick={() => {
-                      const d = detailModalDist;
+                      const distId = detailModalDist.id;
                       setDetailModalDist(null);
-                      openStockModal(d);
+                      navigate(`/monitoreo?distribuidor=${distId}`);
                     }}
-                    className="px-4 py-2 rounded-xl bg-sky-600 text-white text-xs font-bold cursor-pointer"
+                    className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    Asignar GPS Ahora
+                    <MapPin size={13} />
+                    <span className="hidden sm:inline">Ver en Mapa</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDetailModalDist(null)}
+                    className="p-1.5 text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    <X size={18} />
                   </button>
                 </div>
-              ) : (
-                <div className="space-y-2">
-                  {detailData.dispositivos.map((d) => (
-                    <div key={d.id} className="p-3 rounded-xl border border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <div>
-                        <span className="font-mono font-bold text-slate-900">{d.imei}</span>
-                        <span className="text-slate-400 mx-1.5">·</span>
-                        <span className="font-semibold text-slate-700">{d.modelo}</span>
-                        {d.empresa_nombre && <span className="text-slate-500 ml-2">({d.empresa_nombre})</span>}
-                      </div>
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        {d.tiene_boton_panico && <span className="px-2 py-0.5 rounded-full bg-red-50 text-red-700 text-[10px] font-bold">Pánico</span>}
-                        {d.tiene_corte_motor && <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">Corte Motor</span>}
-                        {d.vehiculo_placa ? (
-                          <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
-                            En {d.vehiculo_placa}
-                          </span>
-                        ) : (
-                          <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-bold">
-                            Disponible
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL: Asignar / Gestionar Stock GPS del Distribuidor */}
-      {stockModalDist && (
-        <div className="fixed inset-0 z-[125] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden">
-            <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between flex-shrink-0">
-              <div className="flex items-center gap-2.5">
-                <ArrowRightLeft size={20} className="text-sky-400" />
-                <div>
-                  <h2 className="text-base font-black">Stock GPS · {stockModalDist.nombre}</h2>
-                  <p className="text-[11px] text-slate-400">
-                    Transfiere dispositivos GPS desde tu almacén CopAI al inventario exclusivo de este distribuidor
-                  </p>
-                </div>
               </div>
-              <button type="button" onClick={() => setStockModalDist(null)} className="text-slate-400 hover:text-white cursor-pointer">
-                <X size={18} />
-              </button>
-            </div>
 
-            <div className="p-5 overflow-y-auto grid grid-cols-1 md:grid-cols-2 gap-4 flex-1">
-              {/* Columna Izquierda: Stock Central CopAI Disponible */}
-              <div className="border border-slate-200 rounded-xl p-3.5 flex flex-col space-y-3 bg-slate-50/50">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
-                    Almacén CopAI Disponible ({centralStock.length})
-                  </h3>
-                  {selectedDeviceIds.length > 0 && (
-                    <span className="text-[11px] font-bold text-sky-700 bg-sky-100 px-2 py-0.5 rounded-full">
-                      {selectedDeviceIds.length} seleccionados
-                    </span>
-                  )}
-                </div>
+              {/* Pestañas */}
+              <div className="px-6 pt-3 pb-2.5 border-b border-slate-200 bg-slate-50 flex items-center gap-2 flex-wrap flex-shrink-0">
+                {[
+                  { key: 'vehiculos', label: `Vehículos (${detailData?.vehiculos?.length ?? detailModalDist.total_vehiculos ?? 0})`, icon: Truck },
+                  { key: 'clientes', label: `Clientes (${(detailData?.empresas?.length ?? 0) + (detailData?.particulares?.length ?? 0) || ((detailModalDist.total_empresas || 0) + (detailModalDist.total_particulares || 0))})`, icon: Building2 },
+                  { key: 'dispositivos', label: `Stock GPS (${detailData?.dispositivos?.length ?? detailModalDist.total_dispositivos ?? 0})`, icon: Radio },
+                  { key: 'alertas', label: `Alertas (${allDistAlerts.length})`, badge: pendingAlertsCount, icon: AlertTriangle },
+                  { key: 'motor', label: `Corte Motor (${distMotorCmds.length})`, icon: Lock },
+                ].map((t) => (
+                  <button
+                    key={t.key}
+                    type="button"
+                    onClick={() => setDetailTab(t.key)}
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                      detailTab === t.key
+                        ? 'bg-slate-900 text-white shadow-xs'
+                        : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    <t.icon size={13} />
+                    <span>{t.label}</span>
+                    {t.badge > 0 && (
+                      <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[10px] font-black">
+                        {t.badge}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
 
-                <input
-                  type="text"
-                  value={stockSearch}
-                  onChange={(e) => setStockSearch(e.target.value)}
-                  placeholder="Filtrar por IMEI o modelo..."
-                  className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-sky-500"
-                />
-
-                <div className="flex-1 max-h-64 overflow-y-auto space-y-1.5 pr-1">
-                  {stockLoading ? (
-                    <p className="text-xs text-slate-400 text-center py-6">Cargando stock...</p>
-                  ) : filteredCentralStock.length === 0 ? (
-                    <p className="text-xs text-slate-400 text-center py-6">
-                      No hay equipos libres en el almacén central. Registra nuevos GPS en "Dispositivos GPS".
-                    </p>
+              {/* Contenido */}
+              <div className="p-5 overflow-y-auto flex-1">
+                {detailLoading ? (
+                  <p className="text-center py-12 text-sm text-slate-400">Cargando información de {detailModalDist.nombre}...</p>
+                ) : !detailData ? (
+                  <p className="text-center py-12 text-sm text-rose-500">No se pudo cargar el detalle.</p>
+                ) : detailTab === 'vehiculos' ? (
+                  detailData.vehiculos.length === 0 ? (
+                    <div className="text-center py-12 text-slate-400 space-y-2">
+                      <Truck size={36} className="mx-auto opacity-30" />
+                      <p className="text-sm font-bold text-slate-600">Este distribuidor aún no tiene vehículos registrados</p>
+                      <p className="text-xs">Cuando {detailModalDist.nombre} cree sus clientes y vincule sus GPS, aparecerán aquí en tiempo real.</p>
+                    </div>
                   ) : (
-                    filteredCentralStock.map((dev) => {
-                      const checked = selectedDeviceIds.includes(dev.id);
-                      return (
-                        <label
-                          key={dev.id}
-                          className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-xs cursor-pointer transition-colors ${
-                            checked
-                              ? 'bg-sky-50 border-sky-400'
-                              : 'bg-white border-slate-200 hover:border-slate-300'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => {
-                              setSelectedDeviceIds((prev) =>
-                                prev.includes(dev.id)
-                                  ? prev.filter((id) => id !== dev.id)
-                                  : [...prev, dev.id]
-                              );
-                            }}
-                            className="rounded border-slate-300 text-sky-600 focus:ring-sky-500"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <p className="font-mono font-bold text-slate-800 truncate">{dev.imei}</p>
-                            <p className="text-[10px] text-slate-500">
-                              {dev.modelo} {dev.numero_sim ? `· SIM ${dev.numero_sim}` : ''}
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+                      {detailData.vehiculos.map((v) => (
+                        <div key={v.id} className="p-3.5 rounded-xl border border-slate-200 bg-white flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className={`w-2 h-2 rounded-full ${v.motor_cortado ? 'bg-rose-600' : v.online ? 'bg-emerald-500 animate-pulse' : 'bg-slate-300'}`} />
+                              <span className="font-mono font-black text-slate-900 text-sm">{v.placa}</span>
+                              <span className="text-xs text-slate-500">{[v.marca, v.modelo, v.color].filter(Boolean).join(' · ') || v.tipo}</span>
+                              {v.motor_cortado && (
+                                <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-bold">Motor Bloqueado</span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2 text-xs text-slate-500 mt-1 flex-wrap">
+                              <span className="font-semibold text-slate-700">Cliente: {v.empresa_nombre}</span>
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-bold uppercase">{v.empresa_tipo}</span>
+                              {v.imei && <span className="font-mono text-[11px] text-sky-700">IMEI: {v.imei} ({v.modelo_gps})</span>}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
+                              v.motor_cortado
+                                ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                : v.online
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-slate-100 text-slate-500'
+                            }`}>
+                              {v.motor_cortado
+                                ? '🔒 Bloqueado'
+                                : v.online
+                                ? (v.velocidad > 0 ? `${v.velocidad} km/h` : v.ignicion ? 'Motor ON' : 'En línea')
+                                : 'Sin señal'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDetailModalDist(null);
+                                navigate(`/monitoreo?vehiculo=${v.id}`);
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-indigo-600 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <MapPin size={12} />
+                              <span>Mapa</span>
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                ) : detailTab === 'clientes' ? (
+                  detailData.empresas.length === 0 && detailData.particulares.length === 0 ? (
+                    <div className="text-center py-12 text-slate-400 space-y-2">
+                      <Building2 size={36} className="mx-auto opacity-30" />
+                      <p className="text-sm font-bold text-slate-600">Aún no ha registrado empresas ni clientes particulares</p>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      {[...detailData.empresas, ...detailData.particulares].map((c) => (
+                        <div key={c.id} className="p-3.5 rounded-xl border border-slate-200 bg-white flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-bold text-slate-900 text-sm truncate">{c.nombre}</span>
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${c.tipo === 'particular' ? 'bg-teal-50 text-teal-700 border border-teal-200' : 'bg-indigo-50 text-indigo-700 border border-indigo-200'}`}>
+                                {c.tipo === 'particular' ? 'Particular' : 'Empresa'}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-500 mt-0.5">
+                              {c.documento ? `Doc: ${c.documento} · ` : ''}
+                              {c.telefono ? `Tel: ${c.telefono} · ` : ''}
+                              <strong>{c.total_vehiculos}</strong> vehículo(s)
                             </p>
                           </div>
-                        </label>
-                      );
-                    })
-                  )}
-                </div>
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${c.activo ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>
+                            {c.activo ? 'Activo' : 'Pausa'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                ) : detailTab === 'dispositivos' ? (
+                  detailData.dispositivos.length === 0 ? (
+                    <div className="text-center py-12 text-slate-400 space-y-3">
+                      <Radio size={36} className="mx-auto opacity-30" />
+                      <p className="text-sm font-bold text-slate-600">Sin dispositivos GPS en stock</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const d = detailModalDist;
+                          setDetailModalDist(null);
+                          openStockModal(d);
+                        }}
+                        className="px-4 py-2 rounded-xl bg-sky-600 text-white text-xs font-bold cursor-pointer"
+                      >
+                        Asignar GPS Ahora
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
+                      {detailData.dispositivos.map((d) => (
+                        <div key={d.id} className="p-3 rounded-xl border border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div>
+                            <span className="font-mono font-bold text-slate-900">{d.imei}</span>
+                            <span className="text-slate-400 mx-1.5">·</span>
+                            <span className="font-semibold text-slate-700">{d.modelo}</span>
+                            {d.empresa_nombre && <span className="text-slate-500 ml-2">({d.empresa_nombre})</span>}
+                          </div>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {d.tiene_boton_panico && <span className="px-2 py-0.5 rounded-full bg-red-50 text-red-700 text-[10px] font-bold">Pánico</span>}
+                            {d.tiene_corte_motor && <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">Corte Motor</span>}
+                            {d.vehiculo_placa ? (
+                              <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                                En {d.vehiculo_placa}
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-bold">
+                                Disponible
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                ) : detailTab === 'alertas' ? (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                      <p className="text-xs text-slate-500">
+                        Auditoría silenciosa de eventos de <strong>{detailModalDist.nombre}</strong> (las notificaciones y sirenas las gestiona exclusivamente el socio).
+                      </p>
+                      <div className="inline-flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+                        {[
+                          { id: 'all', label: `Todas (${allDistAlerts.length})` },
+                          { id: 'pendientes', label: `Pendientes (${pendingAlertsCount})` },
+                          { id: 'atendidas', label: `Atendidas / Info (${Math.max(0, allDistAlerts.length - pendingAlertsCount)})` },
+                        ].map((f) => (
+                          <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => setDetailAlertFilter(f.id)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                              detailAlertFilter === f.id ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+                            }`}
+                          >
+                            {f.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
 
-                <button
-                  type="button"
-                  disabled={selectedDeviceIds.length === 0 || assigning}
-                  onClick={handleAssignDevices}
-                  className="w-full py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-xs font-extrabold cursor-pointer transition-colors"
-                >
-                  {assigning
-                    ? 'Transfiriendo...'
-                    : `Transferir ${selectedDeviceIds.length || ''} GPS a ${stockModalDist.nombre}`}
+                    {filteredDistAlerts.length === 0 ? (
+                      <div className="text-center py-12 text-slate-400 space-y-2">
+                        <CheckCircle2 size={36} className="mx-auto opacity-30 text-emerald-500" />
+                        <p className="text-sm font-bold text-slate-600">Sin alertas en esta vista</p>
+                        <p className="text-xs">No hay registros de alertas para este filtro en la cartera del socio.</p>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {filteredDistAlerts.map((a) => {
+                          const meta = ALERT_TYPE_META[a.tipo] || { label: a.tipo, cls: 'bg-slate-100 text-slate-700 border-slate-200' };
+                          const isPending = a.estado === 'pendiente' && a.tipo !== 'exceso_velocidad';
+                          return (
+                            <div
+                              key={a.id}
+                              className={`p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${
+                                isPending ? 'bg-rose-50/40 border-rose-200' : 'bg-white border-slate-200'
+                              }`}
+                            >
+                              <div className="min-w-0 space-y-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className={`px-2 py-0.5 rounded-md border text-[11px] font-extrabold ${meta.cls}`}>
+                                    {meta.label}
+                                  </span>
+                                  <span className="font-mono font-black text-slate-900 text-sm">{a.placa}</span>
+                                  <span className="text-xs font-semibold text-slate-600">{a.empresa_nombre}</span>
+                                  {a.velocidad != null && a.tipo === 'exceso_velocidad' && (
+                                    <span className="text-[11px] font-bold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
+                                      {a.velocidad} km/h
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-3 text-[11px] text-slate-500 flex-wrap">
+                                  <span className="inline-flex items-center gap-1">
+                                    <Clock size={11} /> {formatPeruDateTime(a.fecha_hora, false)}
+                                  </span>
+                                  {a.usuario_atendio_nombre && (
+                                    <span>Atendió: <strong className="text-slate-700">{a.usuario_atendio_nombre}</strong></span>
+                                  )}
+                                  {a.observaciones_atencion && (
+                                    <span className="text-slate-600 truncate max-w-md">{a.observaciones_atencion}</span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-2 flex-shrink-0">
+                                <span
+                                  className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold uppercase ${
+                                    isPending
+                                      ? 'bg-rose-600 text-white'
+                                      : a.estado === 'falsa_alarma'
+                                      ? 'bg-slate-200 text-slate-700'
+                                      : 'bg-emerald-100 text-emerald-800'
+                                  }`}
+                                >
+                                  {a.tipo === 'exceso_velocidad' ? 'Aviso' : isPending ? 'Pendiente' : a.estado.replace('_', ' ')}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDetailModalDist(null);
+                                    navigate(`/monitoreo?vehiculo=${a.vehiculo_id}`);
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-indigo-600 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <MapPin size={11} />
+                                  <span>Mapa</span>
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  /* Pestaña Corte Motor */
+                  distMotorCmds.length === 0 ? (
+                    <div className="text-center py-12 text-slate-400 space-y-2">
+                      <Lock size={36} className="mx-auto opacity-30" />
+                      <p className="text-sm font-bold text-slate-600">Sin comandos de motor registrados</p>
+                      <p className="text-xs">Aquí verás la auditoría de apagados y desbloqueos remotos realizados por este socio o sus clientes.</p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {distMotorCmds.map((c) => {
+                        const isCut = c.accion === 'apagar_motor';
+                        return (
+                          <div key={c.id} className="p-3.5 rounded-xl border border-slate-200 bg-white flex flex-wrap items-center justify-between gap-3 text-xs">
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-extrabold ${
+                                  isCut ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800'
+                                }`}>
+                                  {isCut ? <Lock size={11} /> : <Unlock size={11} />}
+                                  <span>{isCut ? 'Bloquear / Apagar' : 'Desbloquear'}</span>
+                                </span>
+                                <span className="font-mono font-black text-slate-900 text-sm">{c.placa}</span>
+                                <span className="text-slate-600 font-semibold">{c.empresa_nombre}</span>
+                              </div>
+                              <p className="text-[11px] text-slate-500">
+                                Ejecutado por <strong className="text-slate-700">{c.usuario_nombre}</strong> · Velocidad: {c.velocidad_al_solicitar ?? 0} km/h
+                                {c.respuesta_gps ? ` · GPS: ${c.respuesta_gps}` : ''}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-2 flex-shrink-0">
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase ${
+                                c.estado === 'confirmado'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : c.estado === 'enviado'
+                                  ? 'bg-sky-100 text-sky-800'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}>
+                                {c.estado}
+                              </span>
+                              <span className="text-[11px] text-slate-400 tabular-nums">
+                                {formatPeruDateTime(c.created_at, false)}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* MODAL GRANDE DE ESCRITORIO: Asignar / Gestionar Stock GPS Masivo (50–200+ equipos) */}
+      {stockModalDist && (() => {
+        const selectableReturnable = filteredDistStock.filter((d) => !d.vehiculo_placa);
+        return (
+          <div className="fixed inset-0 z-[125] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
+            <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-6xl h-[88vh] flex flex-col overflow-hidden">
+              {/* Cabecera */}
+              <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between flex-shrink-0">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-sky-500/20 border border-sky-400/30 flex items-center justify-center text-sky-300">
+                    <ArrowRightLeft size={20} />
+                  </div>
+                  <div>
+                    <h2 className="text-base font-black">Gestión Masiva de Stock GPS · {stockModalDist.nombre}</h2>
+                    <p className="text-xs text-slate-400">
+                      Transfiere desde 1 hasta 50+ equipos GPS del almacén central CopAI en segundos
+                    </p>
+                  </div>
+                </div>
+                <button type="button" onClick={() => setStockModalDist(null)} className="p-1.5 text-slate-400 hover:text-white cursor-pointer">
+                  <X size={20} />
                 </button>
               </div>
 
-              {/* Columna Derecha: Stock ya asignado a este Distribuidor */}
-              <div className="border border-slate-200 rounded-xl p-3.5 flex flex-col space-y-3">
-                <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
-                  Stock Actual de {stockModalDist.nombre} ({distStock.length})
-                </h3>
-                <div className="flex-1 max-h-80 overflow-y-auto space-y-1.5 pr-1">
-                  {stockLoading ? (
-                    <p className="text-xs text-slate-400 text-center py-6">Cargando...</p>
-                  ) : distStock.length === 0 ? (
-                    <p className="text-xs text-slate-400 text-center py-6">
-                      Este distribuidor aún no tiene dispositivos asignados.
-                    </p>
-                  ) : (
-                    distStock.map((dev) => {
-                      const inUse = Boolean(dev.vehiculo_placa);
-                      return (
-                        <div
-                          key={dev.id}
-                          className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-slate-200 bg-white text-xs"
+              {/* Cuerpo 2 Paneles a Pantalla Completa */}
+              <div className="p-5 grid grid-cols-1 lg:grid-cols-2 gap-5 flex-1 min-h-0 overflow-hidden">
+                {/* Columna Izquierda: Almacén Central CopAI Disponible */}
+                <div className="border border-slate-200 rounded-2xl p-4 flex flex-col min-h-0 bg-slate-50/60">
+                  <div className="flex items-center justify-between gap-2 mb-3 flex-shrink-0">
+                    <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
+                      Almacén CopAI Disponible ({filteredCentralStock.length} / {centralStock.length})
+                    </h3>
+                    {selectedDeviceIds.length > 0 && (
+                      <span className="text-xs font-extrabold text-sky-800 bg-sky-100 border border-sky-200 px-2.5 py-0.5 rounded-full">
+                        {selectedDeviceIds.length} seleccionados
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Filtros: Buscador + Modelo + Extras */}
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 mb-2.5 flex-shrink-0">
+                    <div className="relative sm:col-span-6">
+                      <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        value={stockSearch}
+                        onChange={(e) => setStockSearch(e.target.value)}
+                        placeholder="Buscar IMEI, SIM, serie..."
+                        className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-sky-500"
+                      />
+                    </div>
+                    <select
+                      value={stockModelFilter}
+                      onChange={(e) => setStockModelFilter(e.target.value)}
+                      className="sm:col-span-3 px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    >
+                      <option value="all">Modelo: Todos</option>
+                      {availableCentralModels.map((m) => (
+                        <option key={m} value={m}>{m}</option>
+                      ))}
+                    </select>
+                    <select
+                      value={stockFeatureFilter}
+                      onChange={(e) => setStockFeatureFilter(e.target.value)}
+                      className="sm:col-span-3 px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    >
+                      <option value="all">Extras: Todos</option>
+                      <option value="corte">Con Corte Motor</option>
+                      <option value="panico">Con Pánico</option>
+                    </select>
+                  </div>
+
+                  {/* Botones de Selección Rápida Masiva */}
+                  {filteredCentralStock.length > 0 && (
+                    <div className="flex items-center gap-1.5 flex-wrap mb-2.5 flex-shrink-0">
+                      <span className="text-[11px] font-bold text-slate-500 mr-1">Selección rápida:</span>
+                      {[10, 25, 50].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => selectFirstNFromFiltered(n)}
+                          className="px-2.5 py-1 rounded-lg bg-white hover:bg-sky-50 border border-slate-200 hover:border-sky-300 text-[11px] font-bold text-slate-700 hover:text-sky-700 cursor-pointer transition-colors"
                         >
-                          <div className="min-w-0">
-                            <p className="font-mono font-bold text-slate-800 truncate">{dev.imei}</p>
-                            <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-                              <span className="text-[10px] text-slate-500">{dev.modelo}</span>
-                              {inUse ? (
-                                <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
-                                  En {dev.vehiculo_placa}
-                                </span>
-                              ) : (
-                                <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-semibold">
-                                  Disponible
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                          {!inUse && (
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveDeviceFromDist(dev)}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                              title="Devolver al almacén central CopAI"
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })
+                          +{Math.min(n, filteredCentralStock.length)}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => setSelectedDeviceIds(filteredCentralStock.map((d) => d.id))}
+                        className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold cursor-pointer transition-colors"
+                      >
+                        Todos ({filteredCentralStock.length})
+                      </button>
+                      {selectedDeviceIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedDeviceIds([])}
+                          className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold cursor-pointer transition-colors"
+                        >
+                          Limpiar
+                        </button>
+                      )}
+                    </div>
                   )}
+
+                  {/* Tabla Compacta de Alta Densidad (12-16 filas visibles) */}
+                  <div className="flex-1 min-h-0 overflow-y-auto bg-white border border-slate-200 rounded-xl">
+                    {stockLoading ? (
+                      <p className="text-xs text-slate-400 text-center py-12">Cargando stock central...</p>
+                    ) : filteredCentralStock.length === 0 ? (
+                      <p className="text-xs text-slate-400 text-center py-12 px-4">
+                        No hay equipos libres que coincidan con el filtro. Registra nuevos GPS en &quot;Dispositivos GPS&quot;.
+                      </p>
+                    ) : (
+                      <table className="w-full text-xs">
+                        <thead className="sticky top-0 bg-slate-100 border-b border-slate-200 text-[10px] uppercase tracking-wider text-slate-500">
+                          <tr>
+                            <th className="w-9 py-2 px-2.5 text-center">Sel</th>
+                            <th className="py-2 px-2 text-left">IMEI</th>
+                            <th className="py-2 px-2 text-left">Modelo</th>
+                            <th className="py-2 px-2 text-left">SIM</th>
+                            <th className="py-2 px-2 text-right">Funciones</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {filteredCentralStock.map((dev) => {
+                            const checked = selectedDeviceIds.includes(dev.id);
+                            return (
+                              <tr
+                                key={dev.id}
+                                onClick={() => {
+                                  setSelectedDeviceIds((prev) =>
+                                    prev.includes(dev.id)
+                                      ? prev.filter((id) => id !== dev.id)
+                                      : [...prev, dev.id]
+                                  );
+                                }}
+                                className={`cursor-pointer transition-colors ${
+                                  checked ? 'bg-sky-50/90' : 'hover:bg-slate-50'
+                                }`}
+                              >
+                                <td className="py-2 px-2.5 text-center" onClick={(e) => e.stopPropagation()}>
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => {
+                                      setSelectedDeviceIds((prev) =>
+                                        prev.includes(dev.id)
+                                          ? prev.filter((id) => id !== dev.id)
+                                          : [...prev, dev.id]
+                                      );
+                                    }}
+                                    className="rounded border-slate-300 text-sky-600 focus:ring-sky-500 cursor-pointer"
+                                  />
+                                </td>
+                                <td className="py-2 px-2 font-mono font-bold text-slate-800 whitespace-nowrap">{dev.imei}</td>
+                                <td className="py-2 px-2 font-semibold text-slate-700 whitespace-nowrap">{dev.modelo}</td>
+                                <td className="py-2 px-2 text-slate-500 font-mono truncate max-w-[115px]">{dev.numero_sim || '—'}</td>
+                                <td className="py-2 px-2 text-right whitespace-nowrap space-x-1">
+                                  {dev.tiene_corte_motor && (
+                                    <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">
+                                      Corte
+                                    </span>
+                                  )}
+                                  {dev.tiene_boton_panico && (
+                                    <span className="px-1.5 py-0.5 rounded bg-red-50 text-red-700 text-[10px] font-bold">
+                                      SOS
+                                    </span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={selectedDeviceIds.length === 0 || assigning}
+                    onClick={handleAssignDevices}
+                    className="mt-3 w-full py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-45 text-white text-xs sm:text-sm font-extrabold cursor-pointer transition-colors flex-shrink-0 shadow-sm"
+                  >
+                    {assigning
+                      ? 'Transfiriendo...'
+                      : selectedDeviceIds.length > 0
+                      ? `Transferir ${selectedDeviceIds.length} GPS a ${stockModalDist.nombre}`
+                      : `Selecciona equipos para transferir a ${stockModalDist.nombre}`}
+                  </button>
+                </div>
+
+                {/* Columna Derecha: Stock ya asignado a este Distribuidor */}
+                <div className="border border-slate-200 rounded-2xl p-4 flex flex-col min-h-0 bg-white">
+                  <div className="flex items-center justify-between gap-2 mb-3 flex-shrink-0">
+                    <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
+                      Stock Actual de {stockModalDist.nombre} ({filteredDistStock.length} / {distStock.length})
+                    </h3>
+                    {selectedReturnIds.length > 0 && (
+                      <span className="text-xs font-extrabold text-rose-800 bg-rose-100 border border-rose-200 px-2.5 py-0.5 rounded-full">
+                        {selectedReturnIds.length} a devolver
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Buscador + Filtro Estado del Socio */}
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 mb-2.5 flex-shrink-0">
+                    <div className="relative sm:col-span-7">
+                      <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        value={distStockSearch}
+                        onChange={(e) => setDistStockSearch(e.target.value)}
+                        placeholder="Buscar IMEI, placa o cliente..."
+                        className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
+                      />
+                    </div>
+                    <select
+                      value={distStockStatus}
+                      onChange={(e) => setDistStockStatus(e.target.value)}
+                      className="sm:col-span-5 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    >
+                      <option value="all">Estado: Todos ({distStock.length})</option>
+                      <option value="disponibles">Solo Disponibles ({distStock.filter((d) => !d.vehiculo_placa).length})</option>
+                      <option value="instalados">Solo Instalados ({distStock.filter((d) => Boolean(d.vehiculo_placa)).length})</option>
+                    </select>
+                  </div>
+
+                  {selectableReturnable.length > 0 && (
+                    <div className="flex items-center justify-between gap-2 mb-2.5 flex-shrink-0">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedReturnIds(selectableReturnable.map((d) => d.id))}
+                          className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold cursor-pointer"
+                        >
+                          Sel. disponibles ({selectableReturnable.length})
+                        </button>
+                        {selectedReturnIds.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedReturnIds([])}
+                            className="px-2 py-1 rounded-lg text-slate-500 hover:text-slate-800 text-[11px] font-bold cursor-pointer"
+                          >
+                            Limpiar
+                          </button>
+                        )}
+                      </div>
+                      {selectedReturnIds.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={returning}
+                          onClick={handleBulkReturnDevices}
+                          className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-[11px] font-extrabold cursor-pointer"
+                        >
+                          {returning ? 'Devolviendo...' : `Devolver ${selectedReturnIds.length} a CopAI`}
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Tabla Compacta de Stock del Distribuidor */}
+                  <div className="flex-1 min-h-0 overflow-y-auto border border-slate-200 rounded-xl">
+                    {stockLoading ? (
+                      <p className="text-xs text-slate-400 text-center py-12">Cargando...</p>
+                    ) : filteredDistStock.length === 0 ? (
+                      <p className="text-xs text-slate-400 text-center py-12 px-4">
+                        {distStock.length === 0
+                          ? 'Este distribuidor aún no tiene dispositivos asignados.'
+                          : 'No hay equipos con ese filtro.'}
+                      </p>
+                    ) : (
+                      <table className="w-full text-xs">
+                        <thead className="sticky top-0 bg-slate-100 border-b border-slate-200 text-[10px] uppercase tracking-wider text-slate-500">
+                          <tr>
+                            <th className="w-9 py-2 px-2.5 text-center">Sel</th>
+                            <th className="py-2 px-2 text-left">IMEI</th>
+                            <th className="py-2 px-2 text-left">Modelo</th>
+                            <th className="py-2 px-2 text-left">Estado / Placa</th>
+                            <th className="w-10 py-2 px-2 text-right"></th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {filteredDistStock.map((dev) => {
+                            const inUse = Boolean(dev.vehiculo_placa);
+                            const checked = selectedReturnIds.includes(dev.id);
+                            return (
+                              <tr key={dev.id} className={checked ? 'bg-rose-50/70' : 'hover:bg-slate-50'}>
+                                <td className="py-2 px-2.5 text-center">
+                                  {!inUse ? (
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() => {
+                                        setSelectedReturnIds((prev) =>
+                                          prev.includes(dev.id)
+                                            ? prev.filter((id) => id !== dev.id)
+                                            : [...prev, dev.id]
+                                        );
+                                      }}
+                                      className="rounded border-slate-300 text-rose-600 focus:ring-rose-500 cursor-pointer"
+                                    />
+                                  ) : (
+                                    <span className="text-slate-300">—</span>
+                                  )}
+                                </td>
+                                <td className="py-2 px-2 font-mono font-bold text-slate-800 whitespace-nowrap">{dev.imei}</td>
+                                <td className="py-2 px-2 font-semibold text-slate-600 whitespace-nowrap">{dev.modelo}</td>
+                                <td className="py-2 px-2">
+                                  {inUse ? (
+                                    <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold whitespace-nowrap">
+                                      En {dev.vehiculo_placa}
+                                    </span>
+                                  ) : (
+                                    <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-semibold whitespace-nowrap">
+                                      Disponible
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-2 px-2 text-right">
+                                  {!inUse && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveDeviceFromDist(dev)}
+                                      className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                      title="Devolver al almacén central CopAI"
+                                    >
+                                      <Trash2 size={13} />
+                                    </button>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

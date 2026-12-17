@@ -946,8 +946,82 @@ class TestFleetLifecycle(unittest.TestCase):
         self.assertFalse(any(p["id"] == part_ivan["id"] for p in parts_copai_only))
         self.assertTrue(any(p["id"] == part_ivan["id"] and p["distribuidor_nombre"] == "Iván SAC" for p in parts_dist_only))
 
-        # 5) Suspensión en cascada: si Superadmin suspende a Iván SAC, se bloquea Iván Y su cliente
+        # 4b) Independencia de alertas y notificaciones SaaS:
+        # Las alertas de clientes de Iván SAC las recibe Iván SAC y su cliente — JAMÁS bombardean al Superadmin,
+        # pero el Superadmin puede auditarlas silenciosamente desde /api/distribuidores/{id}/detalle y scope='distribuidores'.
+        from app.services import push_service
+        veh_ivan = self.db.query(models.Vehiculo).filter_by(placa="IVA-101").first()
+        al_ivan = models.AlertaPanico(
+            vehiculo_id=veh_ivan.id,
+            tipo="sabotaje",
+            estado="pendiente",
+            latitud=-15.5,
+            longitud=-70.1,
+        )
+        self.db.add(al_ivan)
+        super_user_saas = models.Usuario(
+            nombre="Super SaaS",
+            email="super.saas@copai.com",
+            password_hash="x",
+            rol="superadmin",
+            activo=True,
+        )
+        self.db.add(super_user_saas)
+        self.db.flush()
         client_ivan_user = self.db.query(models.Usuario).filter_by(email="cliente.ivan@gmail.com").first()
+        self.db.add_all([
+            models.PushSubscription(usuario_id=super_user_saas.id, endpoint="fcm://tok_sa_saas", p256dh="f", auth="f"),
+            models.PushSubscription(usuario_id=user_ivan.id, endpoint="fcm://tok_ivan_dist", p256dh="f", auth="f"),
+            models.PushSubscription(usuario_id=client_ivan_user.id, endpoint="fcm://tok_ivan_cli", p256dh="f", auth="f"),
+        ])
+        self.db.commit()
+
+        # Alerta pendiente por defecto para Superadmin NO incluye alertas de socios distribuidores
+        sa_pend_default = alertas.get_alertas_pendientes(db=self.db, current_user=super_user_saas)
+        self.assertFalse(any(a.id == al_ivan.id for a in sa_pend_default))
+        # Con scope='distribuidores' o en /detalle sí puede auditarlas silenciosamente
+        sa_pend_dist = alertas.get_alertas_pendientes(db=self.db, current_user=super_user_saas, scope="distribuidores")
+        self.assertTrue(any(a.id == al_ivan.id and a.distribuidor_nombre == "Iván SAC" for a in sa_pend_dist))
+        detail_ivan = distribuidores.obtener_detalle_distribuidor(dist_ivan.id, self.db, super_user_saas)
+        self.assertEqual(detail_ivan["alertas_pendientes_count"], 1)
+        self.assertTrue(any(a["id"] == al_ivan.id for a in detail_ivan["alertas"]))
+
+        # Push vehicular de cliente de Iván SAC llega a Iván y a su cliente, JAMÁS al Superadmin
+        delivered_saas = []
+        session_factory = sessionmaker(bind=self.db.get_bind())
+        with patch.object(push_service, "SessionLocal", session_factory), \
+             patch.object(push_service, "_send_fcm_push", side_effect=lambda tok, *a, **kw: (delivered_saas.append(tok) or True, False)):
+            push_service.send_web_push_sync(
+                empresa_id=veh_ivan.empresa_id,
+                title="SABOTAJE IVA-101",
+                body="Corte de batería",
+                vehiculo_id=veh_ivan.id,
+                include_superadmins=True,
+            )
+            self.assertEqual(sorted(delivered_saas), sorted(["tok_ivan_cli", "tok_ivan_dist"]))
+            self.assertNotIn("tok_sa_saas", delivered_saas)
+
+        # Retiro masivo de stock disponible de un distribuidor funciona correctamente
+        dev_extra = models.Dispositivo(
+            imei="869999999999999",
+            numero_serie="EXTRA",
+            modelo="FMC920",
+            distribuidor_id=dist_ivan.id,
+            estado="disponible",
+        )
+        self.db.add(dev_extra)
+        self.db.commit()
+        ret_res = distribuidores.retirar_dispositivos_masivo(
+            dist_ivan.id,
+            schemas.DistribuidorAsignarDispositivos(dispositivo_ids=[dev_extra.id]),
+            self.db,
+            super_user_saas,
+        )
+        self.assertEqual(ret_res["retirados"], 1)
+        self.db.refresh(dev_extra)
+        self.assertIsNone(dev_extra.distribuidor_id)
+
+        # 5) Suspensión en cascada: si Superadmin suspende a Iván SAC, se bloquea Iván Y su cliente
         self.assertTrue(is_user_access_allowed(user_ivan))
         self.assertTrue(is_user_access_allowed(client_ivan_user))
 

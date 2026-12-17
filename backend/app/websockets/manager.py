@@ -177,9 +177,24 @@ class ConnectionManager:
             for ws in self.distribuidor_connections.get(int(target_dist_id), set()):
                 destinatarios.add(ws)
 
-        # 3. Conexiones de Superadmin
-        for ws in self.superadmin_connections:
-            destinatarios.add(ws)
+        # 3. Conexiones de Superadmin:
+        #    - Para clientes directos CopAI (`target_dist_id is None`): recibe TODO (telemetría + alertas en vivo).
+        #    - Para carteras de Socios Distribuidores (`target_dist_id is not None`): recibe telemetría y sincronización
+        #      de mapa/tablas para supervisión silenciosa, pero JAMÁS alertas/sirenas/notificaciones operativas.
+        alert_only_types = {
+            "alerta_panico",
+            "panic_alert",
+            "sabotage_alert",
+            "crash_alert",
+            "speed_alert",
+            "resguardo_alert",
+            "resguardo_ignition_notice",
+            "owner_activity_notice",
+        }
+        suppress_sa_alert = target_dist_id is not None and payload.get("type") in alert_only_types
+        if not suppress_sa_alert:
+            for ws in self.superadmin_connections:
+                destinatarios.add(ws)
 
         dead_connections = []
         for connection in destinatarios:
@@ -249,6 +264,9 @@ class ConnectionManager:
         """
         payload = dict(message)
         payload["empresa_id"] = empresa_id
+        target_dist_id = self._resolve_empresa_distribuidor_id(empresa_id)
+        if target_dist_id is not None:
+            payload["distribuidor_id"] = int(target_dist_id)
         destinatarios = set()
         if empresa_id is not None and empresa_id in self.active_connections:
             for ws in self.active_connections[empresa_id]:
@@ -258,11 +276,19 @@ class ConnectionManager:
                         continue
                     destinatarios.add(ws)
         if include_superadmin:
-            for ws in self.superadmin_connections:
-                ws_uid = self.connection_users.get(ws)
-                if exclude_user_id is not None and ws_uid is not None and int(ws_uid) == int(exclude_user_id):
-                    continue
-                destinatarios.add(ws)
+            if target_dist_id is not None:
+                # Empresa perteneciente a un Socio Distribuidor -> notificar al Socio Distribuidor, JAMÁS al Superadmin
+                for ws in self.distribuidor_connections.get(int(target_dist_id), set()):
+                    ws_uid = self.connection_users.get(ws)
+                    if exclude_user_id is not None and ws_uid is not None and int(ws_uid) == int(exclude_user_id):
+                        continue
+                    destinatarios.add(ws)
+            else:
+                for ws in self.superadmin_connections:
+                    ws_uid = self.connection_users.get(ws)
+                    if exclude_user_id is not None and ws_uid is not None and int(ws_uid) == int(exclude_user_id):
+                        continue
+                    destinatarios.add(ws)
         dead = []
         for ws in destinatarios:
             try:

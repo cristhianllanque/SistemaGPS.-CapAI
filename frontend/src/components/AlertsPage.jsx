@@ -74,13 +74,20 @@ export default function AlertsPage() {
   const [soloPendientes, setSoloPendientes] = useState(false);
   const [expandedId, setExpandedId] = useState(null);
   const [alertAddresses, setAlertAddresses] = useState({});
+  const usuario = JSON.parse(localStorage.getItem('usuario') || '{}') || {};
+  const isSuperAdmin = usuario?.rol === 'superadmin';
+  const [scopeFilter, setScopeFilter] = useState('copai');
 
   const token = localStorage.getItem('token');
   const headers = { Authorization: `Bearer ${token}` };
 
-  const fetchAlertas = async () => {
+  const fetchAlertas = async (activeScope = scopeFilter) => {
     try {
-      const res = await axios.get(`${API}/api/alertas/historial`, { headers });
+      const params = {};
+      if (isSuperAdmin && activeScope && activeScope !== 'all') {
+        params.scope = activeScope;
+      }
+      const res = await axios.get(`${API}/api/alertas/historial`, { headers, params });
       setAlertas(Array.isArray(res.data) ? res.data : []);
     } catch (err) {
       console.error(err);
@@ -90,11 +97,11 @@ export default function AlertsPage() {
   };
 
   useEffect(() => {
-    fetchAlertas();
-  }, []);
+    fetchAlertas(scopeFilter);
+  }, [scopeFilter]);
 
   useLiveSync(['alertas'], () => {
-    fetchAlertas();
+    fetchAlertas(scopeFilter);
   });
 
   const handleAtenderClick = (alerta, e) => {
@@ -405,6 +412,37 @@ export default function AlertsPage() {
         />
       )}
 
+      {/* Selector de ámbito solo para Superadmin: por defecto muestra SOLO alertas CopAI Central */}
+      {isSuperAdmin && (
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-900 border border-slate-800">
+            {[
+              { id: 'copai', label: 'Mis Alertas CopAI' },
+              { id: 'distribuidores', label: 'Socios Distribuidores' },
+              { id: 'all', label: 'Todas' },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setScopeFilter(tab.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  scopeFilter === tab.id
+                    ? 'bg-sky-500 text-slate-950 shadow-xs'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+          {scopeFilter === 'distribuidores' && (
+            <span className="text-[11px] text-slate-400">
+              Modo auditoría silenciosa: los socios gestionan sus propias alertas.
+            </span>
+          )}
+        </div>
+      )}
+
       {/* 6 Botones Icónicos con Resplandor y Conteo Flotante (3x2 en móvil para 0 recortes, 6 en línea en PC) */}
       <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 sm:gap-3 w-full pt-1">
         {filterTiles.map((tile) => {
@@ -540,6 +578,11 @@ export default function AlertsPage() {
                                   <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider border ${theme.activeTagCls}`}>
                                     <span className="w-1.5 h-1.5 rounded-full bg-current animate-ping" />
                                     ACTIVA
+                                  </span>
+                                )}
+                                {isSuperAdmin && a.distribuidor_nombre && (
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-sky-500/20 text-sky-300 border border-sky-400/35">
+                                    Socio: {a.distribuidor_nombre}
                                   </span>
                                 )}
                               </div>
