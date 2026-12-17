@@ -213,7 +213,8 @@ export default function VehiclesPage() {
       const diffMinutes = readingDate ? Math.abs(Date.now() - readingDate.getTime()) / (60 * 1000) : 9999;
       const isOnline = Boolean(u && u.online === true && diffMinutes < 15);
       const isIgnition = Boolean(isOnline && (u.ignicion || (u.velocidad && u.velocidad > 0)));
-      if (isIgnition) on += 1;
+      const isEffectivelyOn = isIgnition && !v.motor_cortado;
+      if (isEffectivelyOn) on += 1;
       else off += 1;
     });
     return { total: searchedVehiculos.length, on, off };
@@ -227,7 +228,8 @@ export default function VehiclesPage() {
       const diffMinutes = readingDate ? Math.abs(Date.now() - readingDate.getTime()) / (60 * 1000) : 9999;
       const isOnline = Boolean(u && u.online === true && diffMinutes < 15);
       const isIgnition = Boolean(isOnline && (u.ignicion || (u.velocidad && u.velocidad > 0)));
-      return motorFilter === 'on' ? isIgnition : !isIgnition;
+      const isEffectivelyOn = isIgnition && !v.motor_cortado;
+      return motorFilter === 'on' ? isEffectivelyOn : !isEffectivelyOn;
     });
   }, [searchedVehiculos, motorFilter]);
 
@@ -589,7 +591,7 @@ export default function VehiclesPage() {
                                 </span>
                               </div>
 
-                              {/* Fila 3: Píldoras de Estado (Encendido Detenido / En Ruta / Apagado) + Velocidad + Baterías */}
+                              {/* Fila 3: Píldoras de Estado (Bloqueado Remotamente / En Ruta / Encendido / Apagado) + Velocidad + Baterías */}
                               <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
                                 {isPanic ? (
                                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-extrabold bg-red-600 text-white animate-pulse">
@@ -598,6 +600,11 @@ export default function VehiclesPage() {
                                 ) : isSabotage ? (
                                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-extrabold bg-rose-600 text-white animate-pulse">
                                     🔌 ¡Sabotaje Batería!
+                                  </span>
+                                ) : v.motor_cortado ? (
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-extrabold bg-rose-600 text-white shadow-2xs">
+                                    <Lock size={12} />
+                                    <span>Motor Bloqueado</span>
                                   </span>
                                 ) : isMoving ? (
                                   <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-extrabold bg-emerald-600 text-white shadow-2xs">
@@ -620,11 +627,19 @@ export default function VehiclesPage() {
                                   </span>
                                 )}
 
-                                {/* Píldora de Motor Bloqueado si el relé DOUT1 está activado */}
+                                {/* Detalle claro del bloqueo remoto: quién lo apagó y que espera desbloqueo */}
                                 {v.motor_cortado && (
-                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-extrabold bg-red-100 text-red-700 border border-red-300">
-                                    <Lock size={12} />
-                                    <span>Motor Bloqueado</span>
+                                  <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold bg-rose-50 text-rose-800 border border-rose-200">
+                                    <span>
+                                      {v.motor_cortado_por ? `Apagado por ${v.motor_cortado_por} · ` : ''}Esperando desbloqueo
+                                    </span>
+                                  </span>
+                                )}
+
+                                {/* Indicador separado de ignición/llave cuando el motor está cortado remotamente */}
+                                {v.motor_cortado && isIgnitionOn && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                    <span>🔑 Llave / IGN ON</span>
                                   </span>
                                 )}
 
@@ -754,7 +769,9 @@ export default function VehiclesPage() {
                             >
                               <div
                                 onClick={() => navigate(`/monitoreo?vehiculo=${v.id}`)}
-                                className="w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-2xl bg-slate-100 border border-slate-200/90 flex items-center justify-center overflow-hidden shadow-2xs cursor-pointer"
+                                className={`w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-2xl border flex items-center justify-center overflow-hidden shadow-2xs cursor-pointer ${
+                                  v.motor_cortado ? 'bg-rose-50 border-rose-200' : 'bg-slate-100 border-slate-200/90'
+                                }`}
                               >
                                 {v.foto_url ? (
                                   <img
@@ -764,7 +781,7 @@ export default function VehiclesPage() {
                                     onError={(e) => { e.target.style.display = 'none'; }}
                                   />
                                 ) : (
-                                  <Car size={28} className={isIgnitionOn ? 'text-emerald-600' : 'text-slate-400'} />
+                                  <Car size={28} className={v.motor_cortado ? 'text-rose-600' : isIgnitionOn ? 'text-emerald-600' : 'text-slate-400'} />
                                 )}
                               </div>
 
@@ -1108,7 +1125,10 @@ export default function VehiclesPage() {
         <MotorControlModal
           vehiculo={motorControlVehicle}
           onClose={() => setMotorControlVehicle(null)}
-          onUpdated={() => fetchData()}
+          onUpdated={(patch) => {
+            setMotorControlVehicle((prev) => (prev ? { ...prev, ...patch } : prev));
+            fetchData();
+          }}
         />
       )}
     </div>

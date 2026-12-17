@@ -1215,6 +1215,14 @@ class TestFleetLifecycle(unittest.TestCase):
             )
             self.assertEqual(cmd_out["estado"], "pendiente")
             self.assertEqual(cmd_out["comando"], "setdigout 1")
+            self.assertEqual(cmd_out["motor_cortado_por"], "Juan Dueño 1")
+            self.assertIsNotNone(cmd_out["motor_cortado_at"])
+
+        # Verificar que /api/vehiculos/ expone motor_cortado=True y motor_cortado_por='Juan Dueño 1'
+        v1_after_cut = next(v for v in vehiculos.list_vehiculos(None, None, None, self.db, gerente) if v.id == v1.id)
+        self.assertTrue(v1_after_cut.motor_cortado)
+        self.assertEqual(v1_after_cut.motor_cortado_por, "Juan Dueño 1")
+        self.assertIsNotNone(v1_after_cut.motor_cortado_at)
 
         self.assertEqual(len(ws_calls), 1)
         self.assertEqual(ws_calls[0][1], ("admin", "operador"))

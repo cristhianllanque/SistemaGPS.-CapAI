@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Search, Navigation, AlertCircle, Power, PowerOff, Building2, ChevronDown, ChevronLeft, X, Compass, MapPin, RefreshCw } from 'lucide-react';
+import { Search, Navigation, AlertCircle, Power, PowerOff, Lock, Building2, ChevronDown, ChevronLeft, X, Compass, MapPin, RefreshCw } from 'lucide-react';
 import { hasValidPosition, vehicleConnectionLabel } from '../utils/fleet';
 import { parseServerUTC } from '../utils/peruTime';
 import { useVehicleAddresses } from '../utils/reverseGeocode';
@@ -193,6 +193,8 @@ export default function Sidebar({
           const isMoving = isOnline && liveSpeed > 0;
           const isSelected = selectedVehicleId === v.id;
 
+          const isMotorBlocked = Boolean(v.motor_cortado);
+
           let statusColor = 'bg-slate-50 border-slate-200';
           let statusDot = 'bg-slate-400';
           const connectionLabel = vehicleConnectionLabel(v);
@@ -206,6 +208,10 @@ export default function Sidebar({
             statusColor = 'bg-rose-50 border-rose-300 ring-2 ring-rose-400';
             statusDot = 'bg-rose-600 animate-ping';
             statusLabel = '¡Sabotaje Batería!';
+          } else if (isMotorBlocked) {
+            statusColor = isSelected ? 'bg-rose-50 border-rose-400 ring-2 ring-rose-300' : 'bg-rose-50/75 border-rose-300';
+            statusDot = 'bg-rose-600';
+            statusLabel = 'Motor bloqueado';
           } else if (isSpeeding) {
             statusColor = 'bg-amber-50 border-amber-300 ring-2 ring-amber-400';
             statusDot = 'bg-amber-500 animate-pulse';
@@ -258,14 +264,24 @@ export default function Sidebar({
                   )}
                 </div>
                 <div className="flex items-center gap-1">
-                  <span className={`text-[10px] font-semibold ${isSabotage ? 'text-rose-700 font-bold' : (isSpeeding ? 'text-amber-700 font-bold' : (isIgnitionOn ? 'text-emerald-700 font-bold' : 'text-slate-400'))}`}>
+                  <span className={`text-[10px] font-semibold ${isSabotage || isMotorBlocked ? 'text-rose-700 font-bold' : (isSpeeding ? 'text-amber-700 font-bold' : (isIgnitionOn ? 'text-emerald-700 font-bold' : 'text-slate-400'))}`}>
                     {statusLabel}
                   </span>
                   {isPanic && <AlertCircle size={16} className="text-red-500 animate-bounce" />}
                   {isSabotage && !isPanic && <span className="text-xs">🔌</span>}
-                  {isSpeeding && !isPanic && !isSabotage && <span className="text-xs">⚡</span>}
+                  {isMotorBlocked && !isPanic && !isSabotage && <Lock size={12} className="text-rose-600" />}
+                  {isSpeeding && !isPanic && !isSabotage && !isMotorBlocked && <span className="text-xs">⚡</span>}
                 </div>
               </div>
+
+              {isMotorBlocked && (
+                <div className="mb-2 px-2 py-1 rounded-md bg-rose-100/80 border border-rose-200 text-[10px] font-bold text-rose-800 flex items-center gap-1">
+                  <Lock size={10} className="flex-shrink-0" />
+                  <span className="truncate">
+                    {v.motor_cortado_por ? `Apagado por ${v.motor_cortado_por}` : 'Apagado remotamente'} · Esperando desbloqueo
+                  </span>
+                </div>
+              )}
               
               <div className="grid grid-cols-2 gap-2 mt-3 text-sm">
                 <div className={`p-2 rounded flex flex-col items-center shadow-sm ${isSpeeding ? 'bg-amber-100/70 border border-amber-300' : 'bg-white'}`}>
@@ -279,8 +295,23 @@ export default function Sidebar({
                     </span>
                   )}
                 </div>
-                <div className={`p-2 rounded flex flex-col items-center justify-center shadow-sm ${isIgnitionOn ? 'bg-emerald-50 border border-emerald-200' : 'bg-white'}`}>
-                  {isIgnitionOn ? (
+                <div className={`p-2 rounded flex flex-col items-center justify-center shadow-sm ${
+                  isMotorBlocked
+                    ? 'bg-rose-50 border border-rose-300'
+                    : isIgnitionOn
+                    ? 'bg-emerald-50 border border-emerald-200'
+                    : 'bg-white'
+                }`}>
+                  {isMotorBlocked ? (
+                    <div className="flex flex-col items-center leading-tight">
+                      <div className="flex items-center gap-1 text-rose-700 font-extrabold text-xs">
+                        <Lock size={13} className="text-rose-600" /> Bloqueado
+                      </div>
+                      <span className="text-[9px] font-semibold text-rose-600/90 mt-0.5">
+                        {isIgnitionOn ? 'Llave ON' : 'Sin arranque'}
+                      </span>
+                    </div>
+                  ) : isIgnitionOn ? (
                     <div className="flex items-center gap-1 text-emerald-600 font-bold text-xs">
                       <Power size={14} className="text-emerald-600" /> Motor ON
                     </div>

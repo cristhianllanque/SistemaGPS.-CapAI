@@ -159,6 +159,40 @@ export function updateVehicleResguardoInAllFleetCaches(vehiculoId, patch = {}) {
   } catch {}
 }
 
+/**
+ * Sincroniza el estado de bloqueo remoto de motor (`motor_cortado`, `motor_cortado_por`, `motor_cortado_at`)
+ * en todos los cachés locales de flota/dashboard al instante.
+ */
+export function updateVehicleMotorStatusInAllFleetCaches(vehiculoId, patch = {}) {
+  if (typeof window === 'undefined' || !vehiculoId) return;
+  const targetId = Number(vehiculoId);
+  const isCut = Boolean(patch.motor_cortado);
+  try {
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (!key || (!key.startsWith('copai_fleet_v3:') && !key.startsWith('copai_dash_veh_'))) continue;
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) continue;
+      let changed = false;
+      const updated = parsed.map((v) => {
+        if (Number(v?.id) !== targetId) return v;
+        changed = true;
+        return {
+          ...v,
+          motor_cortado: isCut,
+          motor_cortado_por: isCut ? (patch.motor_cortado_por ?? v.motor_cortado_por ?? null) : null,
+          motor_cortado_at: isCut ? (patch.motor_cortado_at ?? v.motor_cortado_at ?? null) : null,
+        };
+      });
+      if (changed) {
+        localStorage.setItem(key, JSON.stringify(updated));
+      }
+    }
+  } catch {}
+}
+
 export function useFleetVehicles(token, empresaId, archived = false) {
   const [vehiculos, setVehiculos] = useState(() => readCachedFleet(empresaId, archived));
   const [loading, setLoading] = useState(() => readCachedFleet(empresaId, archived).length === 0);
@@ -307,6 +341,25 @@ export function useFleetVehicles(token, empresaId, archived = false) {
   // Escuchar resolución de alertas y cambios de Modo Resguardo en vivo
   useLiveSync(['alertas', 'vehiculos'], (detail) => {
     if (!detail) return;
+    if (detail.type === 'motor_control_updated' && detail.vehiculo_id) {
+      const targetVehId = Number(detail.vehiculo_id);
+      const isCut = Boolean(detail.motor_cortado);
+      updateVehicleMotorStatusInAllFleetCaches(targetVehId, detail);
+      setVehiculos((current) => {
+        const next = current.map((v) => {
+          if (Number(v.id) !== targetVehId) return v;
+          return {
+            ...v,
+            motor_cortado: isCut,
+            motor_cortado_por: isCut ? (detail.motor_cortado_por ?? v.motor_cortado_por ?? null) : null,
+            motor_cortado_at: isCut ? (detail.motor_cortado_at ?? v.motor_cortado_at ?? null) : null,
+          };
+        });
+        writeCachedFleet(empresaId, archived, next);
+        return next;
+      });
+      return;
+    }
     if (detail.type === 'resguardo_updated' && detail.vehiculo_id) {
       const targetVehId = Number(detail.vehiculo_id);
       updateVehicleResguardoInAllFleetCaches(targetVehId, detail);

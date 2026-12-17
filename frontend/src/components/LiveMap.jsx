@@ -18,8 +18,8 @@ const CAR_SVG_ICON = `
 `;
 
 // Create custom vehicle icons based on status (con contra-rotación automática cuando el mapa gira)
-const createIcon = (color, isPanic = false, isSpeed = false) => {
-  const size = isPanic ? 34 : (isSpeed ? 32 : 30);
+const createIcon = (color, isPanic = false, isSpeed = false, isBlocked = false) => {
+  const size = isPanic ? 34 : (isSpeed || isBlocked ? 32 : 30);
   return L.divIcon({
     className: 'custom-icon',
     html: `
@@ -49,7 +49,7 @@ const createIcon = (color, isPanic = false, isSpeed = false) => {
           height: ${size}px; 
           border-radius: 50%; 
           border: 2.5px solid #ffffff; 
-          box-shadow: 0 2px ${isPanic ? '14px #dc2626' : (isSpeed ? '12px #d97706' : '7px rgba(15,23,42,0.45)')};
+          box-shadow: 0 2px ${isPanic ? '14px #dc2626' : (isBlocked ? '10px #be123c' : (isSpeed ? '12px #d97706' : '7px rgba(15,23,42,0.45)'))};
           display: flex;
           align-items: center;
           justify-content: center;
@@ -57,6 +57,7 @@ const createIcon = (color, isPanic = false, isSpeed = false) => {
         ">
           ${CAR_SVG_ICON}
           ${isSpeed ? '<span style="position:absolute; top:-5px; right:-5px; width:13px; height:13px; border-radius:50%; background:#d97706; border:1.5px solid #fff; font-size:8px; display:flex; align-items:center; justify-content:center; color:#fff; font-weight:900; line-height:1;">⚡</span>' : ''}
+          ${isBlocked ? '<span style="position:absolute; top:-5px; right:-5px; width:15px; height:15px; border-radius:50%; background:#1e293b; border:1.5px solid #fff; font-size:8px; display:flex; align-items:center; justify-content:center; color:#fff; font-weight:900; line-height:1;">🔒</span>' : ''}
         </div>
       </div>
     `,
@@ -67,11 +68,12 @@ const createIcon = (color, isPanic = false, isSpeed = false) => {
 };
 
 const icons = {
-  moving: createIcon('#22c55e'),                 // Green (En ruta)
-  speeding: createIcon('#f59e0b', false, true),  // Amber / Orange (¡Exceso de velocidad!)
-  stopped_on: createIcon('#eab308'),             // Yellow (Detenido con motor encendido)
-  stopped_off: createIcon('#94a3b8'),            // Gray (Apagado)
-  panic: createIcon('#ef4444', true)             // Red (¡Botón de pánico activo!)
+  moving: createIcon('#22c55e'),                       // Green (En ruta)
+  speeding: createIcon('#f59e0b', false, true),        // Amber / Orange (¡Exceso de velocidad!)
+  stopped_on: createIcon('#eab308'),                   // Yellow (Detenido con motor encendido)
+  stopped_off: createIcon('#94a3b8'),                  // Gray (Apagado)
+  blocked: createIcon('#be123c', false, false, true),  // Crimson + Lock (Motor bloqueado remotamente)
+  panic: createIcon('#ef4444', true)                   // Red (¡Botón de pánico activo!)
 };
 
 // Icono exclusivo para la ubicación en tiempo real del celular del usuario ("Tú")
@@ -729,6 +731,7 @@ export default function LiveMap({
 
           const isSabotage = u && Boolean(u.sabotaje) && (u.bateria_ext === null || u.bateria_ext === undefined || u.bateria_ext < 7.0);
           const isThisEmergency = (emergencyVehicleId === v.id) || (isOnline && Boolean(u.boton_panico));
+          const isMotorBlocked = Boolean(v.motor_cortado);
           const vehSpeedLimit = v.empresa_limite_velocidad || limiteVelocidad || 90;
           const isSpeeding = isOnline && (liveSpeed > vehSpeedLimit);
           const isThisRouted = routeTargetVehicleId === v.id;
@@ -736,6 +739,7 @@ export default function LiveMap({
           let icon = icons.stopped_off; // Default is gray (offline / apagado)
           if (isThisEmergency) icon = icons.panic;
           else if (isSabotage) icon = icons.panic;
+          else if (isMotorBlocked) icon = icons.blocked;
           else if (isSpeeding) icon = icons.speeding;
           else if (isOnline && liveSpeed > 0) icon = icons.moving;
           else if (isIgnitionOn) icon = icons.stopped_on; // Yellow with motor ON!
@@ -750,8 +754,8 @@ export default function LiveMap({
               }}
             >
               <Popup>
-                <div className="p-1 min-w-[215px]">
-                  <div className="flex items-center justify-between border-b pb-1 mb-1">
+                <div className="p-1 min-w-[225px]">
+                  <div className="flex items-center justify-between gap-2 border-b pb-1 mb-1">
                     <h3 className="font-bold text-sm text-slate-800">{v.placa}</h3>
                     {isThisEmergency ? (
                       <span className="text-[10px] font-bold bg-red-600 text-white px-1.5 py-0.5 rounded">
@@ -760,6 +764,10 @@ export default function LiveMap({
                     ) : isSabotage ? (
                       <span className="text-[10px] font-bold bg-rose-600 text-white px-1.5 py-0.5 rounded animate-pulse">
                         ¡SABOTAJE!
+                      </span>
+                    ) : isMotorBlocked ? (
+                      <span className="text-[10px] font-extrabold bg-rose-100 text-rose-800 border border-rose-300 px-1.5 py-0.5 rounded">
+                        🔒 Bloqueado
                       </span>
                     ) : isSpeeding ? (
                       <span className="text-[10px] font-bold bg-amber-500 text-white px-1.5 py-0.5 rounded animate-pulse">
@@ -776,14 +784,22 @@ export default function LiveMap({
                     )}
                   </div>
                   <p className="text-xs text-slate-500 mb-1.5">{v.conductor?.nombre || 'Sin conductor asignado'}</p>
+                  {isMotorBlocked && (
+                    <div className="text-[11px] bg-rose-50 border border-rose-200 text-rose-800 rounded-lg px-2 py-1.5 mb-2 leading-snug">
+                      <p className="font-extrabold">🔒 Motor apagado remotamente</p>
+                      <p className="text-[10px] text-rose-700">
+                        {v.motor_cortado_por ? `Por ${v.motor_cortado_por} · ` : ''}Esperando desbloqueo
+                      </p>
+                    </div>
+                  )}
                   <div className="flex items-start gap-1.5 text-[11px] text-slate-700 bg-slate-50 border border-slate-200/80 rounded-lg px-2 py-1.5 mb-2 leading-snug">
                     <MapPin size={13} className="text-sky-600 shrink-0 mt-0.5" />
                     <span className="font-semibold">{addresses[v.id] || 'Ubicando avenida / calle...'}</span>
                   </div>
                   <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-xs">
                     <span className="font-semibold text-slate-600">Estado:</span>
-                    <span className={isSabotage ? "text-rose-600 font-bold" : (isSpeeding ? "text-amber-600 font-bold" : (!isOnline ? "text-slate-500 font-medium" : (liveSpeed > 0 ? "text-green-600 font-bold" : (isIgnitionOn ? "text-emerald-600 font-bold" : "text-slate-500 font-medium"))))}>
-                      {isSabotage ? '¡Sabotaje de Batería!' : (isSpeeding ? 'Exceso de velocidad' : (!isOnline ? 'Apagado / Sin señal' : (liveSpeed > 0 ? 'En movimiento' : (isIgnitionOn ? 'Motor encendido' : 'Detenido'))))}
+                    <span className={isSabotage || isMotorBlocked ? "text-rose-700 font-bold" : (isSpeeding ? "text-amber-600 font-bold" : (!isOnline ? "text-slate-500 font-medium" : (liveSpeed > 0 ? "text-green-600 font-bold" : (isIgnitionOn ? "text-emerald-600 font-bold" : "text-slate-500 font-medium"))))}>
+                      {isSabotage ? '¡Sabotaje de Batería!' : isMotorBlocked ? 'Bloqueado remotamente' : (isSpeeding ? 'Exceso de velocidad' : (!isOnline ? 'Apagado / Sin señal' : (liveSpeed > 0 ? 'En movimiento' : (isIgnitionOn ? 'Motor encendido' : 'Detenido'))))}
                     </span>
                     <span className="font-semibold text-slate-600">Velocidad:</span>
                     <div className="flex items-center gap-1">
@@ -797,8 +813,8 @@ export default function LiveMap({
                       )}
                     </div>
                     <span className="font-semibold text-slate-600">Motor:</span>
-                    <span className={isIgnitionOn ? "text-emerald-600 font-bold" : "text-slate-500 font-medium"}>
-                      {isIgnitionOn ? 'ON' : 'OFF'}
+                    <span className={isMotorBlocked ? "text-rose-700 font-bold" : (isIgnitionOn ? "text-emerald-600 font-bold" : "text-slate-500 font-medium")}>
+                      {isMotorBlocked ? (isIgnitionOn ? '🔒 BLOQUEADO (IGN ON)' : '🔒 BLOQUEADO') : (isIgnitionOn ? 'ON' : 'OFF')}
                     </span>
                     {u && (
                       <>
@@ -858,7 +874,9 @@ export default function LiveMap({
                           e.stopPropagation();
                           const addr = addresses[v.id] || 'Ubicación satelital';
                           const mapsUrl = `https://www.google.com/maps?q=${u.latitud},${u.longitud}`;
-                          const estadoTxt = u.velocidad > 0
+                          const estadoTxt = isMotorBlocked
+                            ? '🔒 Motor bloqueado remotamente (esperando desbloqueo)'
+                            : u.velocidad > 0
                             ? `En movimiento (${u.velocidad} km/h)`
                             : isIgnitionOn
                             ? 'Motor encendido (Detenido)'

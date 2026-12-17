@@ -80,11 +80,40 @@ def _vehiculos_con_telemetria(query, db: Session, user_id: Optional[int] = None)
         for vid_o, nombre_o in owner_rows:
             owners_by_veh.setdefault(int(vid_o), []).append(nombre_o)
 
+    # Último usuario/fecha que ejecutó el bloqueo remoto activo (solo para vehículos con motor_cortado=True)
+    cut_info_by_veh = {}
+    cut_vids = [int(vehicle.id) for vehicle, _ in rows if getattr(vehicle, "motor_cortado", False)]
+    if cut_vids:
+        cut_cmds = (
+            db.query(models.ComandoGPS)
+            .options(joinedload(models.ComandoGPS.usuario))
+            .filter(
+                models.ComandoGPS.vehiculo_id.in_(cut_vids),
+                models.ComandoGPS.accion == "apagar_motor",
+            )
+            .order_by(models.ComandoGPS.created_at.desc(), models.ComandoGPS.id.desc())
+            .all()
+        )
+        for cmd in cut_cmds:
+            vid_c = int(cmd.vehiculo_id)
+            if vid_c not in cut_info_by_veh:
+                cut_info_by_veh[vid_c] = (
+                    cmd.usuario.nombre if cmd.usuario else None,
+                    cmd.executed_at or cmd.created_at,
+                )
+
     now = datetime.utcnow()
     result = []
     for vehicle, last in rows:
         data = schemas.VehiculoOut.model_validate(vehicle)
         data.propietarios_nombres = owners_by_veh.get(int(vehicle.id), [])
+        if data.motor_cortado:
+            cut_by, cut_at = cut_info_by_veh.get(int(vehicle.id), (None, None))
+            data.motor_cortado_por = cut_by
+            data.motor_cortado_at = cut_at
+        else:
+            data.motor_cortado_por = None
+            data.motor_cortado_at = None
         my_resg = user_resguardos.get(vehicle.id)
         is_my_resg_on = bool(my_resg and my_resg.activo)
         data.modo_resguardo = is_my_resg_on
@@ -879,6 +908,10 @@ def controlar_motor_remoto(
     db.commit()
     db.refresh(cmd_row)
 
+    motor_cut_by = current_user.nombre if vehiculo.motor_cortado else None
+    motor_cut_at_dt = (cmd_row.executed_at or cmd_row.created_at) if vehiculo.motor_cortado else None
+    motor_cut_at_iso = (motor_cut_at_dt.isoformat() + "Z") if motor_cut_at_dt else None
+
     manager.notify_sync(
         vehiculo.empresa_id,
         {
@@ -887,6 +920,8 @@ def controlar_motor_remoto(
             "vehiculo_id": vehiculo.id,
             "placa": vehiculo.placa,
             "motor_cortado": bool(vehiculo.motor_cortado),
+            "motor_cortado_por": motor_cut_by,
+            "motor_cortado_at": motor_cut_at_iso,
             "comando_estado": cmd_row.estado,
             "respuesta_gps": cmd_row.respuesta_gps,
         },
@@ -966,6 +1001,8 @@ def controlar_motor_remoto(
         "estado": cmd_row.estado,
         "respuesta_gps": cmd_row.respuesta_gps,
         "motor_cortado": bool(vehiculo.motor_cortado),
+        "motor_cortado_por": motor_cut_by,
+        "motor_cortado_at": motor_cut_at_iso,
         "velocidad_actual": current_speed,
         "message": msg,
     }

@@ -14,7 +14,11 @@ import { usePWA } from '../pwa/usePWA';
 import InstallPwaModal from '../pwa/InstallPwaModal';
 import MobileBottomNav from './MobileBottomNav';
 import { emitLiveSync, readFlotaMessage, useLiveSync } from '../utils/liveSync';
-import { clearVehicleAlertInAllFleetCaches, updateVehicleResguardoInAllFleetCaches } from '../utils/fleet';
+import {
+  clearVehicleAlertInAllFleetCaches,
+  updateVehicleResguardoInAllFleetCaches,
+  updateVehicleMotorStatusInAllFleetCaches
+} from '../utils/fleet';
 import {
   getNotificationPermissionState,
   subscribeUserToPush,
@@ -695,6 +699,9 @@ export default function Layout() {
         applyAlertResolved(message);
         return;
       }
+      if (message.type === 'motor_control_updated' && message.vehiculo_id) {
+        updateVehicleMotorStatusInAllFleetCaches(message.vehiculo_id, message);
+      }
       if (['entity_updated', 'empresa_updated', 'motor_control_updated'].includes(message.type)) {
         emitLiveSync(message);
       }
@@ -943,7 +950,7 @@ export default function Layout() {
       setPushToast(noticeText);
       setTimeout(() => setPushToast(''), 6500);
       if (bellEnabled) {
-        siren.playResguardoNotice();
+        siren.playSoftActivityChime();
         if (checkIsNativeApp() || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) {
           showSystemNotification(
             lastJsonMessage.title || `Actividad de Propietario (${lastJsonMessage.placa || 'Unidad'})`,

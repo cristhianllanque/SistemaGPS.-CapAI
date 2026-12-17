@@ -1001,8 +1001,18 @@ export default function DistribuidoresPage() {
                           </div>
                         </div>
                         <div className="flex items-center gap-2">
-                          <span className={`px-2.5 py-1 rounded-lg text-xs font-bold ${v.online ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
-                            {v.online ? (v.velocidad > 0 ? `${v.velocidad} km/h` : v.ignicion ? 'Motor ON' : 'En línea') : 'Sin señal'}
+                          <span className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
+                            v.motor_cortado
+                              ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                              : v.online
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-slate-100 text-slate-500'
+                          }`}>
+                            {v.motor_cortado
+                              ? '🔒 Bloqueado'
+                              : v.online
+                              ? (v.velocidad > 0 ? `${v.velocidad} km/h` : v.ignicion ? 'Motor ON' : 'En línea')
+                              : 'Sin señal'}
                           </span>
                           <button
                             type="button"

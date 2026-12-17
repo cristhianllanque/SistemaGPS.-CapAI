@@ -530,6 +530,8 @@ class VehiculoOut(BaseModel):
     resguardo_radio_m: Optional[int] = 20
     resguardo_activado_at: OptionalUTCDateTime = None
     motor_cortado: Optional[bool] = False
+    motor_cortado_por: Optional[str] = None
+    motor_cortado_at: OptionalUTCDateTime = None
     conductor_id: Optional[int] = None
     dispositivo: Optional[DispositivoMini] = None
     conductor: Optional[ConductorMini] = None

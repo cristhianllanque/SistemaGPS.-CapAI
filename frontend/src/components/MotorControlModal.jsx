@@ -18,12 +18,21 @@ import {
 import { API_BASE_URL as API } from '../config';
 import { formatPeruDateTime } from '../utils/peruTime';
 import { emitLiveSync } from '../utils/liveSync';
+import { updateVehicleMotorStatusInAllFleetCaches } from '../utils/fleet';
 
 export default function MotorControlModal({ vehiculo, onClose, onUpdated }) {
-  const isCurrentlyCut = Boolean(vehiculo?.motor_cortado);
+  const [isCurrentlyCut, setIsCurrentlyCut] = useState(Boolean(vehiculo?.motor_cortado));
+  const [motorCutBy, setMotorCutBy] = useState(vehiculo?.motor_cortado_por || null);
+  const [initialAction] = useState(() => (vehiculo?.motor_cortado ? 'encender' : 'apagar'));
+
+  useEffect(() => {
+    setIsCurrentlyCut(Boolean(vehiculo?.motor_cortado));
+    setMotorCutBy(vehiculo?.motor_cortado_por || null);
+  }, [vehiculo?.id, vehiculo?.motor_cortado, vehiculo?.motor_cortado_por]);
+
   const isVehicleOnline = Boolean(vehiculo?.ultima_lectura?.online);
   const isEngineRunning = Boolean(isVehicleOnline && vehiculo?.ultima_lectura?.ignicion);
-  const targetAction = isCurrentlyCut ? 'encender' : 'apagar';
+  const targetAction = initialAction;
   const liveSpeed = isVehicleOnline ? Number(vehiculo?.ultima_lectura?.velocidad || 0) : 0;
   const speedBlocked = targetAction === 'apagar' && liveSpeed > 20;
 
@@ -74,17 +83,28 @@ export default function MotorControlModal({ vehiculo, onClose, onUpdated }) {
         { accion: targetAction, password },
         { headers, timeout: 12000 }
       );
+      const nextCut = Boolean(data?.motor_cortado);
+      const nextCutBy = nextCut ? (data?.motor_cortado_por || null) : null;
+      const nextCutAt = nextCut ? (data?.motor_cortado_at || null) : null;
+      setIsCurrentlyCut(nextCut);
+      setMotorCutBy(nextCutBy);
       setResultMsg(data?.message || 'Comando ejecutado correctamente.');
       setResultStatus(data?.estado || 'enviado');
       setPassword('');
+      const patch = {
+        motor_cortado: nextCut,
+        motor_cortado_por: nextCutBy,
+        motor_cortado_at: nextCutAt,
+      };
+      updateVehicleMotorStatusInAllFleetCaches(vehiculo.id, patch);
       emitLiveSync({
         type: 'motor_control_updated',
         entity: 'vehiculos',
         vehiculo_id: vehiculo.id,
-        motor_cortado: Boolean(data?.motor_cortado),
+        ...patch,
       });
       if (onUpdated) {
-        onUpdated({ motor_cortado: Boolean(data?.motor_cortado) });
+        onUpdated(patch);
       }
       loadHistory();
     } catch (err) {
@@ -146,12 +166,12 @@ export default function MotorControlModal({ vehiculo, onClose, onUpdated }) {
         <div className="p-5 space-y-4 overflow-y-auto flex-1">
           {/* Tarjetas rápidas de estado y velocidad */}
           <div className="grid grid-cols-2 gap-2.5">
-            <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3">
+            <div className={`rounded-xl p-3 border ${isCurrentlyCut ? 'bg-rose-50/80 border-rose-200' : 'bg-slate-50 border-slate-200/80'}`}>
               <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Estado del Motor</p>
               <p
                 className={`text-xs sm:text-sm font-black mt-1 ${
                   isCurrentlyCut
-                    ? 'text-red-600'
+                    ? 'text-rose-700'
                     : isEngineRunning
                     ? 'text-emerald-700'
                     : 'text-slate-600'
@@ -163,6 +183,12 @@ export default function MotorControlModal({ vehiculo, onClose, onUpdated }) {
                   ? '🟢 ENCENDIDO'
                   : '⚪ APAGADO'}
               </p>
+              {isCurrentlyCut && (
+                <p className="text-[10px] font-semibold text-rose-600/90 mt-0.5 leading-tight truncate">
+                  {motorCutBy ? `Por ${motorCutBy}` : 'Esperando desbloqueo'}
+                  {isEngineRunning ? ' · Llave ON' : ''}
+                </p>
+              )}
             </div>
             <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3">
               <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Velocidad Actual</p>
@@ -339,22 +365,18 @@ export default function MotorControlModal({ vehiculo, onClose, onUpdated }) {
             ) : history.length === 0 ? (
               <p className="text-xs text-slate-400">Aún no se han enviado comandos a esta unidad.</p>
             ) : (
-              <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+              <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
                 {history.slice(0, 6).map((c) => (
                   <div
                     key={c.id}
-                    className="flex items-center justify-between gap-2 text-[11px] bg-slate-50 border border-slate-200/70 rounded-lg px-2.5 py-1.5"
+                    className="flex flex-col gap-1 text-[11px] bg-slate-50 border border-slate-200/70 rounded-lg px-2.5 py-2"
                   >
-                    <div className="min-w-0">
-                      <span className={`font-extrabold ${c.accion === 'apagar_motor' ? 'text-red-700' : 'text-emerald-700'}`}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={`font-extrabold truncate ${c.accion === 'apagar_motor' ? 'text-rose-700' : 'text-emerald-700'}`}>
                         {c.accion === 'apagar_motor' ? '🔒 Bloquear / Apagar' : '🔓 Desbloquear'}
                       </span>
-                      <span className="text-slate-400 mx-1">·</span>
-                      <span className="text-slate-600 truncate">{c.usuario_nombre || 'Usuario'}</span>
-                    </div>
-                    <div className="flex items-center gap-1.5 flex-shrink-0">
                       <span
-                        className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                        className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase flex-shrink-0 ${
                           c.estado === 'confirmado'
                             ? 'bg-emerald-100 text-emerald-700'
                             : c.estado === 'enviado'
@@ -364,7 +386,10 @@ export default function MotorControlModal({ vehiculo, onClose, onUpdated }) {
                       >
                         {c.estado}
                       </span>
-                      <span className="text-[10px] text-slate-400 tabular-nums">
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500">
+                      <span className="font-medium truncate">{c.usuario_nombre || 'Usuario'}</span>
+                      <span className="text-slate-400 tabular-nums flex-shrink-0">
                         {formatPeruDateTime(c.created_at, false)}
                       </span>
                     </div>

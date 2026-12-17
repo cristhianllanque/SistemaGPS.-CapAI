@@ -76,6 +76,7 @@ class EmergencySiren {
     this.speedAudioEl = null;
     this.resguardoAudioEl = null;
     this.resguardoNoticeAudioEl = null;
+    this.softActivityAudioEl = null;
     this.keepAliveAudioEl = null;
     this.audioElementsInitialized = false;
 
@@ -175,6 +176,30 @@ class EmergencySiren {
         this.resguardoNoticeAudioEl = new Audio(noticeUri);
         this.resguardoNoticeAudioEl.loop = false;
         this.resguardoNoticeAudioEl.volume = 0.6;
+      }
+
+      // 6. Tono cálido y sutil de notificación moderna (2 notas cristalinas suaves para avisos de motor/propietario)
+      let softPhase = 0;
+      const softUri = createPcmWavDataUri(sampleRate, 0.72, (t) => {
+        const inNote1 = t >= 0.0 && t < 0.28;
+        const inNote2 = t >= 0.16 && t < 0.68;
+        let sample = 0;
+        if (inNote1) {
+          const env1 = Math.min(1, t / 0.025) * Math.exp(-t * 9.5);
+          sample += Math.sin(2 * Math.PI * 587.33 * t) * env1 * 0.42; // D5 suave
+        }
+        if (inNote2) {
+          const lt = t - 0.16;
+          const env2 = Math.min(1, lt / 0.025) * Math.exp(-lt * 6.2);
+          softPhase += (2 * Math.PI * 880.0) / sampleRate; // A5 cristalino
+          sample += (Math.sin(softPhase) + Math.sin(softPhase * 2) * 0.06) * env2 * 0.36;
+        }
+        return sample;
+      });
+      if (softUri) {
+        this.softActivityAudioEl = new Audio(softUri);
+        this.softActivityAudioEl.loop = false;
+        this.softActivityAudioEl.volume = 0.48;
       }
     } catch {}
   }
@@ -383,6 +408,10 @@ class EmergencySiren {
         this.resguardoNoticeAudioEl.pause();
         this.resguardoNoticeAudioEl.currentTime = 0;
       }
+      if (this.softActivityAudioEl) {
+        this.softActivityAudioEl.pause();
+        this.softActivityAudioEl.currentTime = 0;
+      }
       if (this.intervalId) {
         clearInterval(this.intervalId);
         this.intervalId = null;
@@ -493,6 +522,53 @@ class EmergencySiren {
         }
       } catch {}
     }
+  }
+
+  // Tono suave, moderno y cristalino (2 notas cálidas sin eco metálico) para avisos de corte/desbloqueo de motor y actividad
+  playSoftActivityChime() {
+    this._ensureHtmlAudioElements();
+
+    try {
+      if (typeof navigator !== 'undefined' && navigator.vibrate) {
+        navigator.vibrate([80, 60, 100]);
+      }
+    } catch {}
+
+    if (this.isPlaying) return;
+
+    try {
+      const ctx = this._getOrCreateContext();
+      if (ctx && ctx.state === 'running') {
+        const now = ctx.currentTime;
+        const notes = [
+          { freq: 587.33, start: 0.0, dur: 0.34, peak: 0.12 },  // D5 cálida
+          { freq: 880.0, start: 0.14, dur: 0.48, peak: 0.11 },  // A5 suave
+        ];
+        notes.forEach(({ freq, start, dur, peak }) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now + start);
+          gain.gain.setValueAtTime(0.0001, now + start);
+          gain.gain.linearRampToValueAtTime(peak, now + start + 0.025);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + start + dur);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + start);
+          osc.stop(now + start + dur + 0.02);
+        });
+        return;
+      }
+    } catch {}
+
+    // Fallback limpio con audio HTML5 si WebAudio aún no se desbloqueó
+    try {
+      if (this.softActivityAudioEl) {
+        this.softActivityAudioEl.volume = 0.48;
+        this.softActivityAudioEl.currentTime = 0;
+        this.softActivityAudioEl.play().catch(() => {});
+      }
+    } catch {}
   }
 
   // Alarma continua distintiva y más suave para eventos críticos de Modo Resguardo (Movimiento / Perímetro / Jammer)

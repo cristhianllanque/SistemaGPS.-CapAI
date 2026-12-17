@@ -125,7 +125,23 @@ export default function DashboardHome() {
     fetchStats(false);
   }, [fetchStats]);
 
-  useLiveSync(['vehiculos', 'conductores', 'dispositivos', 'alertas', 'empresas', 'particulares'], () => {
+  useLiveSync(['vehiculos', 'conductores', 'dispositivos', 'alertas', 'empresas', 'particulares'], (detail) => {
+    if (detail?.type === 'motor_control_updated' && detail.vehiculo_id) {
+      const targetId = Number(detail.vehiculo_id);
+      const isCut = Boolean(detail.motor_cortado);
+      setMisVehiculos((prev) =>
+        prev.map((item) =>
+          Number(item.id) === targetId
+            ? {
+                ...item,
+                motor_cortado: isCut,
+                motor_cortado_por: isCut ? (detail.motor_cortado_por ?? item.motor_cortado_por ?? null) : null,
+                motor_cortado_at: isCut ? (detail.motor_cortado_at ?? item.motor_cortado_at ?? null) : null,
+              }
+            : item
+        )
+      );
+    }
     fetchStats(true);
     fetchEmpresasList();
   });
@@ -224,19 +240,34 @@ export default function DashboardHome() {
                         <h2 className="text-xl font-black text-slate-900 font-mono tracking-tight">{vItem.placa}</h2>
                         <span
                           className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                            isMoving
+                            vItem.motor_cortado
+                              ? 'bg-rose-100 text-rose-800 border border-rose-200'
+                              : isMoving
                               ? 'bg-emerald-100 text-emerald-800'
                               : isIgnitionOn
                               ? 'bg-amber-100 text-amber-800'
                               : 'bg-slate-100 text-slate-600'
                           }`}
                         >
-                          {isMoving ? 'En Movimiento' : isIgnitionOn ? 'Motor Encendido' : 'Estacionado'}
+                          {vItem.motor_cortado
+                            ? '🔒 Motor Bloqueado'
+                            : isMoving
+                            ? 'En Movimiento'
+                            : isIgnitionOn
+                            ? 'Motor Encendido'
+                            : 'Estacionado'}
                         </span>
                       </div>
-                      <p className="text-xs text-slate-500 truncate mt-0.5">
-                        {[vItem.marca, vItem.modelo, vItem.color].filter(Boolean).join(' • ') || 'Unidad con GPS Teltonika Activo'}
-                      </p>
+                      {vItem.motor_cortado ? (
+                        <p className="text-[11px] font-semibold text-rose-700 truncate mt-0.5">
+                          {vItem.motor_cortado_por ? `Apagado por ${vItem.motor_cortado_por} · ` : 'Apagado remotamente · '}
+                          Esperando desbloqueo{isIgnitionOn ? ' (Llave ON)' : ''}
+                        </p>
+                      ) : (
+                        <p className="text-xs text-slate-500 truncate mt-0.5">
+                          {[vItem.marca, vItem.modelo, vItem.color].filter(Boolean).join(' • ') || 'Unidad con GPS Teltonika Activo'}
+                        </p>
+                      )}
                     </div>
                     <button
                       type="button"
@@ -304,15 +335,19 @@ export default function DashboardHome() {
                       <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Velocidad</p>
                       <p className="text-sm sm:text-base font-black text-slate-800 mt-0.5 tabular-nums">{liveSpeed} km/h</p>
                     </div>
-                    <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-100">
-                      {isIgnitionOn ? (
+                    <div className={`rounded-xl p-2.5 border ${vItem.motor_cortado ? 'bg-rose-50/80 border-rose-200' : 'bg-slate-50 border-slate-100'}`}>
+                      {vItem.motor_cortado ? (
+                        <Lock size={15} className="mx-auto text-rose-600 mb-1" />
+                      ) : isIgnitionOn ? (
                         <Power size={15} className="mx-auto text-emerald-600 mb-1" />
                       ) : (
                         <PowerOff size={15} className="mx-auto text-slate-400 mb-1" />
                       )}
                       <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Motor</p>
-                      <p className={`text-xs sm:text-sm font-black mt-1 ${isIgnitionOn ? 'text-emerald-700' : 'text-slate-600'}`}>
-                        {isIgnitionOn ? 'ENCENDIDO' : 'APAGADO'}
+                      <p className={`text-xs sm:text-sm font-black mt-1 ${
+                        vItem.motor_cortado ? 'text-rose-700' : isIgnitionOn ? 'text-emerald-700' : 'text-slate-600'
+                      }`}>
+                        {vItem.motor_cortado ? 'BLOQUEADO' : isIgnitionOn ? 'ENCENDIDO' : 'APAGADO'}
                       </p>
                     </div>
                     <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-100">
@@ -406,6 +441,7 @@ export default function DashboardHome() {
             vehiculo={motorControlVehicle}
             onClose={() => setMotorControlVehicle(null)}
             onUpdated={(patch) => {
+              setMotorControlVehicle((prev) => (prev ? { ...prev, ...patch } : prev));
               setMisVehiculos((prev) =>
                 prev.map((item) => (item.id === motorControlVehicle.id ? { ...item, ...patch } : item))
               );
