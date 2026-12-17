@@ -605,16 +605,28 @@ def toggle_modo_resguardo(
         lat = None
         lng = None
         current_ign = False
+        current_speed = 0
+        is_online_now = False
         if vehiculo.dispositivo_id:
             live_mem = LATEST_LIVE_TELEMETRY.get((vehiculo.id, vehiculo.dispositivo_id)) or {}
             c_lat = live_mem.get("latitud")
             c_lng = live_mem.get("longitud")
-            current_ign = bool(live_mem.get("ignicion"))
+            live_ts = live_mem.get("received_at") or live_mem.get("timestamp_dt")
+            if live_ts and abs((now_utc - live_ts).total_seconds()) <= 900:
+                is_online_now = True
+                current_ign = bool(live_mem.get("ignicion"))
+                current_speed = int(live_mem.get("velocidad") or 0)
             if c_lat is not None and c_lng is not None and (c_lat != 0 or c_lng != 0):
                 lat, lng = float(c_lat), float(c_lng)
-        if lat is None or lng is None:
+        if lat is None or lng is None or not is_online_now:
             last_lec = (
-                db.query(models.LecturaGPS.latitud, models.LecturaGPS.longitud, models.LecturaGPS.ignicion)
+                db.query(
+                    models.LecturaGPS.latitud,
+                    models.LecturaGPS.longitud,
+                    models.LecturaGPS.ignicion,
+                    models.LecturaGPS.velocidad,
+                    models.LecturaGPS.timestamp,
+                )
                 .filter(
                     models.LecturaGPS.vehiculo_id == vehiculo.id,
                     (models.LecturaGPS.latitud != 0) | (models.LecturaGPS.longitud != 0),
@@ -623,9 +635,21 @@ def toggle_modo_resguardo(
                 .first()
             )
             if last_lec:
-                lat, lng = float(last_lec[0]), float(last_lec[1])
-                if not vehiculo.dispositivo_id or not LATEST_LIVE_TELEMETRY.get((vehiculo.id, vehiculo.dispositivo_id)):
+                if lat is None or lng is None:
+                    lat, lng = float(last_lec[0]), float(last_lec[1])
+                if not is_online_now and last_lec[4] and abs((now_utc - last_lec[4]).total_seconds()) <= 900:
+                    is_online_now = True
                     current_ign = bool(last_lec[2])
+                    current_speed = int(last_lec[3] or 0)
+
+        # Modo Resguardo (Parqueo Seguro) solo se activa con vehículo estacionado y motor apagado
+        # (o bloqueado remotamente y detenido). Evita falsas alarmas al activar en marcha.
+        is_motor_blocked = bool(vehiculo.motor_cortado)
+        if is_online_now and (current_speed > 2 or (current_ign and not is_motor_blocked)):
+            raise HTTPException(
+                status_code=400,
+                detail="Estaciona y apaga el motor para activar el Modo Resguardo (Parqueo Seguro).",
+            )
 
         if not entry:
             entry = models.UsuarioResguardo(

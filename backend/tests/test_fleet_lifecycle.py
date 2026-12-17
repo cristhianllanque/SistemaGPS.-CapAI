@@ -547,12 +547,18 @@ class TestFleetLifecycle(unittest.TestCase):
         self.assertIsNone(saved_off["resguardo_ignition_notice"])
         self.assertIsNone(saved_off["resguardo_alert_info"])
 
-        # 6) Si user_b activa el escudo cuando el motor YA estaba encendido -> CERO falso aviso de encendido
-        vehiculos.toggle_modo_resguardo(self.first.id, schemas.VehiculoResguardoToggle(activo=True), self.db, user_b)
-        still_on = self.record(now + timedelta(seconds=50), satellites=10, latitude=-15.5050, longitude=-70.1400)
-        still_on["ignicion"] = True
-        saved_still_on = tcp_listener.save_records_to_db(self.device_id, self.imei, [still_on])
-        self.assertIsNone(saved_still_on["resguardo_ignition_notice"])
+        # 6) Con el motor encendido / en línea NO se debe permitir activar Modo Resguardo (evita falsas alarmas en marcha)
+        with self.assertRaises(HTTPException) as ctx_running:
+            vehiculos.toggle_modo_resguardo(self.first.id, schemas.VehiculoResguardoToggle(activo=True), self.db, user_b)
+        self.assertEqual(ctx_running.exception.status_code, 400)
+
+        # Una vez que el vehículo se estaciona y apaga el motor -> SÍ permite activar Modo Resguardo
+        parked_off = self.record(now + timedelta(seconds=50), satellites=10, latitude=-15.5050, longitude=-70.1400)
+        parked_off["ignicion"] = False
+        parked_off["speed"] = 0
+        tcp_listener.save_records_to_db(self.device_id, self.imei, [parked_off])
+        res_parked = vehiculos.toggle_modo_resguardo(self.first.id, schemas.VehiculoResguardoToggle(activo=True), self.db, user_b)
+        self.assertTrue(res_parked["modo_resguardo"])
 
         # 7) Desplazamiento >20m INCLUSO con batería desconectada (ext=0V, sabotaje) -> DEBE disparar movimiento_resguardo para user_b
         moved_on_int_bat = self.record(now + timedelta(seconds=60), satellites=10, latitude=-15.50535, longitude=-70.1400)
