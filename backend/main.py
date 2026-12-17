@@ -67,7 +67,7 @@ def ensure_subscription_columns():
                 acols = {c["name"] for c in inspector.get_columns("alertas_panico")}
                 if "usuario_objetivo_id" not in acols:
                     conn.execute(text("ALTER TABLE alertas_panico ADD COLUMN usuario_objetivo_id INT NULL"))
-            if is_mysql:
+            if engine.dialect.name in {"mysql", "mariadb"}:
                 if "lecturas_gps" in tables:
                     lcols = {c["name"]: str(c["type"]).lower() for c in inspector.get_columns("lecturas_gps")}
                     if "double" not in lcols.get("latitud", "") or "double" not in lcols.get("longitud", ""):
