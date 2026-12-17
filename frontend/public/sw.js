@@ -3,7 +3,7 @@
 // Gestión de Cache Inteligente, Soporte Standalone y Notificaciones Push
 // ==============================================================================
 
-const CACHE_NAME = 'copai-pwa-v4';
+const CACHE_NAME = 'copai-pwa-v5';
 
 // 1. Instalación del Service Worker
 self.addEventListener('install', (event) => {
@@ -39,6 +39,15 @@ self.addEventListener('push', (event) => {
     }
   }
 
+  const tagLower = String(data.tag || '').toLowerCase();
+  const isSoftNotice =
+    tagLower.includes('copai-owner-') ||
+    tagLower.includes('copai-motor-') ||
+    tagLower.includes('speed') ||
+    tagLower.includes('copai-test') ||
+    tagLower.includes('copai-ios-verify') ||
+    tagLower.includes('copai-resguardo-ign');
+
   const baseOptions = {
     body: data.body,
     icon: data.icon || '/copai-symbol.png',
@@ -57,12 +66,16 @@ self.addEventListener('push', (event) => {
   try {
     if (typeof Notification !== 'undefined' && Notification.prototype) {
       if ('renotify' in Notification.prototype) richOptions.renotify = true;
-      if ('requireInteraction' in Notification.prototype) richOptions.requireInteraction = true;
+      if ('requireInteraction' in Notification.prototype) {
+        richOptions.requireInteraction = isSoftNotice ? false : (data.requireInteraction !== false);
+      }
       if ('vibrate' in Notification.prototype) {
-        richOptions.vibrate = data.vibrate || [600, 150, 600, 150, 800, 150, 1000];
+        richOptions.vibrate = data.vibrate || (isSoftNotice ? [100, 50, 100] : [600, 150, 600, 150, 800, 150, 1000]);
       }
       if ('actions' in Notification.prototype) {
-        richOptions.actions = [{ action: 'open', title: '🚨 Abrir y Atender Ahora' }];
+        richOptions.actions = [
+          { action: 'open', title: isSoftNotice ? '📍 Ver en Mapa' : '🚨 Abrir y Atender Ahora' }
+        ];
       }
     }
   } catch (e) {}
@@ -119,7 +132,14 @@ self.addEventListener('notificationclick', (event) => {
         }
       }
       if (clients.openWindow) {
-        if (isResguardoIgn) {
+        const isSoft =
+          isResguardoIgn ||
+          targetTag.toLowerCase().includes('copai-owner-') ||
+          targetTag.toLowerCase().includes('copai-motor-') ||
+          targetTag.toLowerCase().includes('speed') ||
+          targetTag.toLowerCase().includes('copai-test') ||
+          targetTag.toLowerCase().includes('copai-ios-verify');
+        if (isSoft) {
           return clients.openWindow(targetUrl);
         }
         const sep = targetUrl.includes('?') ? '&' : '?';

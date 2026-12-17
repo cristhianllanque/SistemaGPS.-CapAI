@@ -77,6 +77,7 @@ class EmergencySiren {
     this.resguardoAudioEl = null;
     this.resguardoNoticeAudioEl = null;
     this.softActivityAudioEl = null;
+    this.lastSoftChimeAt = 0;
     this.keepAliveAudioEl = null;
     this.audioElementsInitialized = false;
 
@@ -178,28 +179,28 @@ class EmergencySiren {
         this.resguardoNoticeAudioEl.volume = 0.6;
       }
 
-      // 6. Tono cálido y sutil de notificación moderna (2 notas cristalinas suaves para avisos de motor/propietario)
-      let softPhase = 0;
-      const softUri = createPcmWavDataUri(sampleRate, 0.72, (t) => {
-        const inNote1 = t >= 0.0 && t < 0.28;
-        const inNote2 = t >= 0.16 && t < 0.68;
+      // 6. Campanilla suave y dulce tipo notificación ligera (2 notas cristalinas muy sutiles para avisos de motor/escudo)
+      let softPhase1 = 0;
+      let softPhase2 = 0;
+      const softUri = createPcmWavDataUri(sampleRate, 0.78, (t) => {
         let sample = 0;
-        if (inNote1) {
-          const env1 = Math.min(1, t / 0.025) * Math.exp(-t * 9.5);
-          sample += Math.sin(2 * Math.PI * 587.33 * t) * env1 * 0.42; // D5 suave
+        if (t >= 0.0 && t < 0.34) {
+          const env1 = Math.min(1, t / 0.028) * Math.exp(-t * 9.0);
+          softPhase1 += (2 * Math.PI * 659.25) / sampleRate; // E5 dulce
+          sample += (Math.sin(softPhase1) + Math.sin(softPhase1 * 2) * 0.04) * env1 * 0.30;
         }
-        if (inNote2) {
-          const lt = t - 0.16;
-          const env2 = Math.min(1, lt / 0.025) * Math.exp(-lt * 6.2);
-          softPhase += (2 * Math.PI * 880.0) / sampleRate; // A5 cristalino
-          sample += (Math.sin(softPhase) + Math.sin(softPhase * 2) * 0.06) * env2 * 0.36;
+        if (t >= 0.14 && t < 0.74) {
+          const lt = t - 0.14;
+          const env2 = Math.min(1, lt / 0.03) * Math.exp(-lt * 5.8);
+          softPhase2 += (2 * Math.PI * 987.77) / sampleRate; // B5 campanilla cristalina
+          sample += (Math.sin(softPhase2) + Math.sin(softPhase2 * 2) * 0.03) * env2 * 0.28;
         }
         return sample;
       });
       if (softUri) {
         this.softActivityAudioEl = new Audio(softUri);
         this.softActivityAudioEl.loop = false;
-        this.softActivityAudioEl.volume = 0.48;
+        this.softActivityAudioEl.volume = 0.36;
       }
     } catch {}
   }
@@ -524,13 +525,17 @@ class EmergencySiren {
     }
   }
 
-  // Tono suave, moderno y cristalino (2 notas cálidas sin eco metálico) para avisos de corte/desbloqueo de motor y actividad
+  // Campanilla suave y dulce (2 notas cristalinas tipo notificación ligera, jamás sirena, con anti-duplicado de 2.5s)
   playSoftActivityChime() {
+    const nowMs = Date.now();
+    if (nowMs - this.lastSoftChimeAt < 2500) return;
+    this.lastSoftChimeAt = nowMs;
+
     this._ensureHtmlAudioElements();
 
     try {
       if (typeof navigator !== 'undefined' && navigator.vibrate) {
-        navigator.vibrate([80, 60, 100]);
+        navigator.vibrate([70, 50, 90]);
       }
     } catch {}
 
@@ -541,8 +546,8 @@ class EmergencySiren {
       if (ctx && ctx.state === 'running') {
         const now = ctx.currentTime;
         const notes = [
-          { freq: 587.33, start: 0.0, dur: 0.34, peak: 0.12 },  // D5 cálida
-          { freq: 880.0, start: 0.14, dur: 0.48, peak: 0.11 },  // A5 suave
+          { freq: 659.25, start: 0.0, dur: 0.34, peak: 0.085 },  // E5 campanilla suave
+          { freq: 987.77, start: 0.14, dur: 0.50, peak: 0.075 }, // B5 tintineo dulce
         ];
         notes.forEach(({ freq, start, dur, peak }) => {
           const osc = ctx.createOscillator();
@@ -550,7 +555,7 @@ class EmergencySiren {
           osc.type = 'sine';
           osc.frequency.setValueAtTime(freq, now + start);
           gain.gain.setValueAtTime(0.0001, now + start);
-          gain.gain.linearRampToValueAtTime(peak, now + start + 0.025);
+          gain.gain.linearRampToValueAtTime(peak, now + start + 0.028);
           gain.gain.exponentialRampToValueAtTime(0.0001, now + start + dur);
           osc.connect(gain);
           gain.connect(ctx.destination);
@@ -564,7 +569,7 @@ class EmergencySiren {
     // Fallback limpio con audio HTML5 si WebAudio aún no se desbloqueó
     try {
       if (this.softActivityAudioEl) {
-        this.softActivityAudioEl.volume = 0.48;
+        this.softActivityAudioEl.volume = 0.36;
         this.softActivityAudioEl.currentTime = 0;
         this.softActivityAudioEl.play().catch(() => {});
       }

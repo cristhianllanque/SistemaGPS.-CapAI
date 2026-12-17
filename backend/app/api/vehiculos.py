@@ -929,8 +929,43 @@ def controlar_motor_remoto(
         # En cola: marcar intención pendiente y se ejecutará apenas el GPS reconecte al puerto 5000
         vehiculo.motor_cortado = is_cut
 
+    # Si el usuario desbloquea su propio motor con contraseña y tenía su Modo Resguardo activo en esta unidad,
+    # desactivar automáticamente SU propio escudo para evitar un falso aviso "¿Fuiste tú?" al arrancar con la llave.
+    auto_disarmed_shield = False
+    if not is_cut:
+        my_resg = db.query(models.UsuarioResguardo).filter(
+            models.UsuarioResguardo.usuario_id == current_user.id,
+            models.UsuarioResguardo.vehiculo_id == vehiculo.id,
+            models.UsuarioResguardo.activo == True,
+        ).first()
+        if my_resg:
+            my_resg.activo = False
+            my_resg.activado_at = None
+            auto_disarmed_shield = True
+
     db.commit()
     db.refresh(cmd_row)
+
+    if auto_disarmed_shield:
+        try:
+            from app.services.tcp_listener import RESGUARDO_IGNITION_NOTIFIED_AT
+            RESGUARDO_IGNITION_NOTIFIED_AT.pop((current_user.id, vehiculo.id), None)
+        except Exception:
+            pass
+        manager.notify_user_sync(
+            current_user.id,
+            {
+                "type": "resguardo_updated",
+                "entity": "vehiculos",
+                "vehiculo_id": vehiculo.id,
+                "placa": vehiculo.placa,
+                "modo_resguardo": False,
+                "resguardo_lat": None,
+                "resguardo_lng": None,
+                "resguardo_radio_m": 20,
+                "resguardo_activado_at": None,
+            },
+        )
 
     motor_cut_by = current_user.nombre if vehiculo.motor_cortado else None
     motor_cut_at_dt = (cmd_row.executed_at or cmd_row.created_at) if vehiculo.motor_cortado else None
@@ -951,32 +986,37 @@ def controlar_motor_remoto(
         },
     )
 
-    # Si un Propietario de Unidad ejecuta Apagar/Bloquear o Desbloquear motor en su vehículo de empresa,
-    # notificar de inmediato al Superadmin, al Gerente y a los Operadores de esa empresa (jamás a otros propietarios).
+    # Notificación suave (campanilla, jamás sirena SOS) al ejecutar Apagar/Bloquear o Desbloquear motor:
+    # - Si lo hace un Propietario: avisa a Superadmin, Gerente y Operadores de esa empresa (JAMÁS a otros propietarios).
+    # - Si lo hace Gerente/Operador/Superadmin/Familiar: avisa a Superadmin, Gerente, Operadores y al/los
+    #   Propietario(s) asignados específicamente a ese vehículo (siempre excluyendo a quien ejecutó el comando).
+    emp_nombre = vehiculo.empresa.nombre if vehiculo.empresa else "Empresa"
+    action_verb = "APAGAR / BLOQUEAR" if is_cut else "DESBLOQUEAR"
+    actor_role_tag = "por Propietario" if current_user.rol == "propietario" else f"({current_user.nombre})"
+    notice_title = (
+        f"🔒 Corte de Motor {actor_role_tag} · {vehiculo.placa}"
+        if is_cut
+        else f"🔓 Desbloqueo de Motor {actor_role_tag} · {vehiculo.placa}"
+    )
+    notice_body = (
+        f"{current_user.nombre} solicitó {action_verb} el motor de {vehiculo.placa} "
+        f"({emp_nombre} · estado: {cmd_row.estado})."
+    )
+    notice_ws_payload = {
+        "type": "owner_activity_notice",
+        "subtype": "motor_cut" if is_cut else "motor_restore",
+        "vehiculo_id": vehiculo.id,
+        "placa": vehiculo.placa,
+        "usuario_nombre": current_user.nombre,
+        "title": notice_title,
+        "message": notice_body,
+    }
+
     if current_user.rol == "propietario":
-        emp_nombre = vehiculo.empresa.nombre if vehiculo.empresa else "Empresa"
-        action_verb = "APAGAR / BLOQUEAR" if is_cut else "DESBLOQUEAR"
-        notice_title = (
-            f"🔒 Corte de Motor por Propietario ({vehiculo.placa})"
-            if is_cut
-            else f"🔓 Desbloqueo de Motor por Propietario ({vehiculo.placa})"
-        )
-        notice_body = (
-            f"{current_user.nombre} solicitó {action_verb} el motor de {vehiculo.placa} "
-            f"({emp_nombre} · estado: {cmd_row.estado})."
-        )
         manager.notify_roles_sync(
             vehiculo.empresa_id,
             {"admin", "operador"},
-            {
-                "type": "owner_activity_notice",
-                "subtype": "motor_cut" if is_cut else "motor_restore",
-                "vehiculo_id": vehiculo.id,
-                "placa": vehiculo.placa,
-                "usuario_nombre": current_user.nombre,
-                "title": notice_title,
-                "message": notice_body,
-            },
+            notice_ws_payload,
             include_superadmin=True,
         )
         try:
@@ -992,6 +1032,44 @@ def controlar_motor_remoto(
                     "tag": f"copai-owner-motor-{vehiculo.id}",
                     "allowed_roles": {"admin", "operador"},
                     "include_superadmins": True,
+                    "exclude_user_id": current_user.id,
+                },
+                daemon=True,
+            ).start()
+        except Exception:
+            pass
+    else:
+        manager.notify_roles_sync(
+            vehiculo.empresa_id,
+            {"admin", "operador"},
+            notice_ws_payload,
+            include_superadmin=True,
+            exclude_user_id=current_user.id,
+        )
+        # Avisar también a los propietarios asignados específicamente a esta unidad (jamás a propietarios de otros carros)
+        owner_ids = [
+            int(r[0])
+            for r in db.query(models.UsuarioVehiculo.usuario_id)
+            .filter(models.UsuarioVehiculo.vehiculo_id == vehiculo.id)
+            .all()
+            if int(r[0]) != int(current_user.id)
+        ]
+        for owner_uid in owner_ids:
+            manager.notify_user_sync(owner_uid, notice_ws_payload)
+        try:
+            import threading
+            from app.services.push_service import send_web_push_sync
+            threading.Thread(
+                target=send_web_push_sync,
+                kwargs={
+                    "empresa_id": vehiculo.empresa_id,
+                    "title": notice_title,
+                    "body": notice_body,
+                    "url": f"/monitoreo?vehiculo={vehiculo.id}",
+                    "tag": f"copai-motor-{vehiculo.id}",
+                    "vehiculo_id": vehiculo.id,
+                    "include_superadmins": True,
+                    "exclude_user_id": current_user.id,
                 },
                 daemon=True,
             ).start()
@@ -1016,6 +1094,8 @@ def controlar_motor_remoto(
             if is_cut
             else "GPS sin conexión TCP en este instante: el comando de restauración quedó en cola y se ejecutará apenas reconecte."
         )
+    if auto_disarmed_shield:
+        msg = f"{msg} Tu Modo Resguardo también se desactivó automáticamente."
 
     return {
         "status": "ok",
@@ -1027,6 +1107,7 @@ def controlar_motor_remoto(
         "motor_cortado": bool(vehiculo.motor_cortado),
         "motor_cortado_por": motor_cut_by,
         "motor_cortado_at": motor_cut_at_iso,
+        "resguardo_desactivado": auto_disarmed_shield,
         "velocidad_actual": current_speed,
         "message": msg,
     }

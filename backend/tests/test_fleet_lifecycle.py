@@ -26,9 +26,13 @@ class TestFleetLifecycle(unittest.TestCase):
         session = sessionmaker(bind=engine)
         self.db = session()
         self.addCleanup(self.db.close)
+        from app.services import push_service
         tcp = patch.object(tcp_listener, "SessionLocal", session)
         tcp.start()
         self.addCleanup(tcp.stop)
+        ps = patch.object(push_service, "SessionLocal", session)
+        ps.start()
+        self.addCleanup(ps.stop)
 
         self.origin = models.Empresa(nombre="Flota", slug="flota")
         self.destination = models.Empresa(nombre="Particular", slug="particular", tipo="particular")
@@ -752,24 +756,26 @@ class TestFleetLifecycle(unittest.TestCase):
         stop_rec = self.record(t_fast + timedelta(seconds=5), satellites=10, latitude=-15.4980, longitude=-70.1330)
         stop_rec["speed"] = 0
         tcp_listener.save_records_to_db(self.device_id, self.imei, [stop_rec])
-        res_cut = vehiculos.controlar_motor_remoto(
-            self.first.id,
-            schemas.MotorControlRequest(accion="apagar", password="ClaveSegura123"),
-            self.db,
-            owner,
-        )
-        self.assertTrue(res_cut["motor_cortado"])
-        self.assertEqual(res_cut["comando"], "setdigout 1")
+        from app.services import push_service
+        with patch.object(push_service, "send_web_push_sync", return_value=0):
+            res_cut = vehiculos.controlar_motor_remoto(
+                self.first.id,
+                schemas.MotorControlRequest(accion="apagar", password="ClaveSegura123"),
+                self.db,
+                owner,
+            )
+            self.assertTrue(res_cut["motor_cortado"])
+            self.assertEqual(res_cut["comando"], "setdigout 1")
 
-        # 6) Restaurar motor -> setdigout 0
-        res_restore = vehiculos.controlar_motor_remoto(
-            self.first.id,
-            schemas.MotorControlRequest(accion="encender", password="ClaveSegura123"),
-            self.db,
-            owner,
-        )
-        self.assertFalse(res_restore["motor_cortado"])
-        self.assertEqual(res_restore["comando"], "setdigout 0")
+            # 6) Restaurar motor -> setdigout 0
+            res_restore = vehiculos.controlar_motor_remoto(
+                self.first.id,
+                schemas.MotorControlRequest(accion="encender", password="ClaveSegura123"),
+                self.db,
+                owner,
+            )
+            self.assertFalse(res_restore["motor_cortado"])
+            self.assertEqual(res_restore["comando"], "setdigout 0")
         cmds = vehiculos.listar_comandos_vehiculo(self.first.id, self.db, owner)
         self.assertEqual(len(cmds), 2)
         self.assertEqual(cmds[0].comando, "setdigout 0")
@@ -1236,6 +1242,37 @@ class TestFleetLifecycle(unittest.TestCase):
         self.assertEqual(ws_calls[0][3]["subtype"], "motor_cut")
         self.assertEqual(push_calls[0]["allowed_roles"], {"admin", "operador"})
         self.assertTrue(push_calls[0]["include_superadmins"])
+
+        # 6b) Al DESBLOQUEAR motor con contraseña, se desactiva automáticamente SU propio Modo Resguardo (evita falso "¿Fuiste tú?")
+        ws_calls.clear()
+        push_calls.clear()
+        with patch.object(manager, "notify_roles_sync", side_effect=fake_notify_roles), \
+             patch.object(push_service, "send_web_push_sync", side_effect=fake_push_sync), \
+             patch.object(threading, "Thread", ImmediateThread):
+            unlock_out = vehiculos.controlar_motor_remoto(
+                v1.id, schemas.MotorControlRequest(accion="encender", password="Prop1Pass!"), self.db, prop1
+            )
+            self.assertFalse(unlock_out["motor_cortado"])
+            self.assertTrue(unlock_out["resguardo_desactivado"])
+        prop1_v1 = next(v for v in vehiculos.list_vehiculos(None, None, None, self.db, prop1) if v.id == v1.id)
+        self.assertFalse(prop1_v1.modo_resguardo)
+
+        # 6c) Si el GERENTE apaga V1, avisa al Superadmin, Operador y Propietario de V1 (excluyendo al propio Gerente y JAMÁS a Prop2)
+        ws_calls.clear()
+        push_calls.clear()
+        user_ws_calls = []
+        with patch.object(manager, "notify_roles_sync", side_effect=lambda emp_id, roles, payload, include_superadmin=False, exclude_user_id=None: ws_calls.append((emp_id, tuple(sorted(roles)), include_superadmin, exclude_user_id, payload))), \
+             patch.object(manager, "notify_user_sync", side_effect=lambda uid, payload: user_ws_calls.append((uid, payload))), \
+             patch.object(push_service, "send_web_push_sync", side_effect=fake_push_sync), \
+             patch.object(threading, "Thread", ImmediateThread):
+            mgr_cut = vehiculos.controlar_motor_remoto(
+                v1.id, schemas.MotorControlRequest(accion="apagar", password="Gerente123!"), self.db, gerente
+            )
+            self.assertTrue(mgr_cut["motor_cortado"])
+        self.assertEqual(ws_calls[0][3], gerente.id)  # excluye al propio gerente
+        self.assertEqual([uid for uid, _ in user_ws_calls], [prop1.id])  # avisa solo al propietario de V1 (nunca a prop2)
+        self.assertEqual(push_calls[0]["exclude_user_id"], gerente.id)
+        self.assertEqual(push_calls[0]["vehiculo_id"], v1.id)
 
         # 7) Verificar filtrado real en push_service.send_web_push_sync (FCM/WebPush nunca cruza propietarios)
         for usr, ep in [

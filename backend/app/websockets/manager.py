@@ -240,6 +240,7 @@ class ConnectionManager:
         roles: Set[str],
         message: dict,
         include_superadmin: bool = False,
+        exclude_user_id: Optional[int] = None,
     ):
         """
         Envía un aviso WebSocket únicamente a los roles indicados dentro de una empresa
@@ -252,9 +253,15 @@ class ConnectionManager:
         if empresa_id is not None and empresa_id in self.active_connections:
             for ws in self.active_connections[empresa_id]:
                 if self.connection_roles.get(ws) in roles:
+                    ws_uid = self.connection_users.get(ws)
+                    if exclude_user_id is not None and ws_uid is not None and int(ws_uid) == int(exclude_user_id):
+                        continue
                     destinatarios.add(ws)
         if include_superadmin:
             for ws in self.superadmin_connections:
+                ws_uid = self.connection_users.get(ws)
+                if exclude_user_id is not None and ws_uid is not None and int(ws_uid) == int(exclude_user_id):
+                    continue
                 destinatarios.add(ws)
         dead = []
         for ws in destinatarios:
@@ -271,8 +278,17 @@ class ConnectionManager:
         roles: Set[str],
         message: dict,
         include_superadmin: bool = False,
+        exclude_user_id: Optional[int] = None,
     ):
-        self._schedule_coro(self.broadcast_to_roles(empresa_id, roles, message, include_superadmin=include_superadmin))
+        self._schedule_coro(
+            self.broadcast_to_roles(
+                empresa_id,
+                roles,
+                message,
+                include_superadmin=include_superadmin,
+                exclude_user_id=exclude_user_id,
+            )
+        )
 
     async def broadcast_to_empresa(self, empresa_id: int, message: dict):
         await self.broadcast_flota(empresa_id, message)

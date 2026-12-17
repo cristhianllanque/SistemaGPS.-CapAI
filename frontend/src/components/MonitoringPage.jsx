@@ -7,6 +7,7 @@ import LiveMap from './LiveMap';
 import Sidebar from './Sidebar';
 import PanicAlert from './PanicAlert';
 import { siren } from '../utils/sound';
+import { getNotificationPermissionState } from '../utils/pushNotifications';
 import { API_BASE_URL as API, WS_BASE_URL, isNativeApp } from '../config';
 import { emitLiveSync, readFlotaMessage, useLiveSync } from '../utils/liveSync';
 import { hasValidPosition, useFleetVehicles } from '../utils/fleet';
@@ -391,10 +392,12 @@ export default function MonitoringPage() {
       if (emergency) {
         setEmergencyVehicleId(emergency.vehiculo_id);
         if (focusEmergency) setSelectedVehicleId(emergency.vehiculo_id);
-        if (emergency.tipo === 'panico' || emergency.tipo === 'sabotaje' || emergency.tipo === 'choque') {
-          siren.start();
-        } else if (emergency.tipo === 'movimiento_resguardo' || emergency.tipo === 'jammer') {
-          siren.startResguardoAlert();
+        if (getNotificationPermissionState() === 'granted') {
+          if (emergency.tipo === 'panico' || emergency.tipo === 'sabotaje' || emergency.tipo === 'choque') {
+            siren.start();
+          } else if (emergency.tipo === 'movimiento_resguardo' || emergency.tipo === 'jammer') {
+            siren.startResguardoAlert();
+          }
         }
       } else {
         setEmergencyVehicleId(null);
@@ -623,9 +626,10 @@ export default function MonitoringPage() {
       if (!isSuperAdmin && (!lastJsonMessage.empresa_id || !empresa?.id || Number(lastJsonMessage.empresa_id) !== Number(empresa.id))) {
         return;
       }
+      const mapBellEnabled = getNotificationPermissionState() === 'granted';
       if (lastJsonMessage.type === 'alerta_panico' || lastJsonMessage.type === 'panic_alert') {
         // Start siren and focus directly on the vehicle in emergency
-        siren.start();
+        if (mapBellEnabled) siren.start();
         setEmergencyVehicleId(lastJsonMessage.vehiculo_id);
         setSelectedVehicleId(lastJsonMessage.vehiculo_id);
         setVehiculos((prev) =>
@@ -642,7 +646,7 @@ export default function MonitoringPage() {
           return [{ ...lastJsonMessage, tipo: 'panico' }, ...prev];
         });
       } else if (lastJsonMessage.type === 'sabotage_alert') {
-        siren.start();
+        if (mapBellEnabled) siren.start();
         setEmergencyVehicleId(lastJsonMessage.vehiculo_id);
         setSelectedVehicleId(lastJsonMessage.vehiculo_id);
         setVehiculos((prev) =>
@@ -670,7 +674,7 @@ export default function MonitoringPage() {
           }, ...prev];
         });
       } else if (lastJsonMessage.type === 'crash_alert') {
-        siren.start();
+        if (mapBellEnabled) siren.start();
         setEmergencyVehicleId(lastJsonMessage.vehiculo_id);
         setSelectedVehicleId(lastJsonMessage.vehiculo_id);
         setAlertas(prev => {

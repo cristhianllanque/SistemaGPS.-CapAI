@@ -266,14 +266,35 @@ def _send_fcm_push(fcm_token: str, title: str, body: str, url: str, tag: str) ->
     fcm_url = f"https://fcm.googleapis.com/v1/projects/{project_id}/messages:send"
     notif_color = "#DC2626"
     tag_l = (tag or "").lower()
+    is_soft_notice = any(
+        k in tag_l
+        for k in ("owner-", "motor-", "speed", "velocidad", "test", "resguardo-ign", "ios-verify")
+    )
     if "sabotage" in tag_l or "sabotaje" in tag_l:
         notif_color = "#EA580C"
     elif "crash" in tag_l or "choque" in tag_l:
         notif_color = "#C026D3"
     elif "speed" in tag_l or "velocidad" in tag_l:
         notif_color = "#EAB308"
-    elif "resguardo" in tag_l or "jammer" in tag_l:
+    elif "owner-motor" in tag_l or "motor-" in tag_l:
+        notif_color = "#0F766E"
+    elif "resguardo" in tag_l or "jammer" in tag_l or "owner-shield" in tag_l:
         notif_color = "#4F46E5"
+
+    android_notif = {
+        "channel_id": "copai_emergency_alerts",
+        "color": notif_color,
+        "sound": "default",
+        "notification_priority": "PRIORITY_DEFAULT" if is_soft_notice else "PRIORITY_MAX",
+        "visibility": "PUBLIC",
+        "default_vibrate_timings": False,
+        "vibrate_timings": (
+            ["0.12s", "0.06s", "0.12s"]
+            if is_soft_notice
+            else ["0.6s", "0.15s", "0.6s", "0.15s", "0.8s", "0.15s", "1.0s"]
+        ),
+        "tag": tag,
+    }
 
     message_payload = {
         "message": {
@@ -291,16 +312,7 @@ def _send_fcm_push(fcm_token: str, title: str, body: str, url: str, tag: str) ->
             "android": {
                 "priority": "HIGH",
                 "ttl": "300s",
-                "notification": {
-                    "channel_id": "copai_emergency_alerts",
-                    "color": notif_color,
-                    "sound": "default",
-                    "notification_priority": "PRIORITY_MAX",
-                    "visibility": "PUBLIC",
-                    "default_vibrate_timings": False,
-                    "vibrate_timings": ["0.6s", "0.15s", "0.6s", "0.15s", "0.8s", "0.15s", "1.0s"],
-                    "tag": tag,
-                },
+                "notification": android_notif,
             },
         }
     }
@@ -337,6 +349,7 @@ def send_web_push_sync(
     vehiculo_id: Optional[int] = None,
     allowed_roles: Optional[set[str]] = None,
     include_superadmins: bool = False,
+    exclude_user_id: Optional[int] = None,
 ) -> int:
     """
     Envía notificación Web Push / FCM en segundo plano respetando aislamiento estricto:
@@ -350,6 +363,12 @@ def send_web_push_sync(
     keys = get_or_create_vapid_keys()
     priv_key = keys.get("private_key")
 
+    tag_l = (tag or "").lower()
+    is_soft_notice = any(
+        k in tag_l
+        for k in ("owner-", "motor-", "speed", "velocidad", "test", "resguardo-ign", "ios-verify")
+    )
+
     payload_str = json.dumps(
         {
             "title": title,
@@ -358,8 +377,8 @@ def send_web_push_sync(
             "badge": "/copai-symbol.png",
             "url": url,
             "tag": tag,
-            "vibrate": [600, 150, 600, 150, 800, 150, 1000],
-            "requireInteraction": True,
+            "vibrate": [100, 50, 100] if is_soft_notice else [600, 150, 600, 150, 800, 150, 1000],
+            "requireInteraction": not is_soft_notice,
             "renotify": True,
         }
     )
@@ -398,6 +417,9 @@ def send_web_push_sync(
             # Si el usuario fue eliminado o desactivado, revocar la suscripción push
             if user is None or not user.activo:
                 stale_ids.append(sub.id)
+                continue
+
+            if exclude_user_id is not None and int(user.id) == int(exclude_user_id):
                 continue
 
             # Sincronizar rol y empresa_id de la suscripción con el estado real del usuario

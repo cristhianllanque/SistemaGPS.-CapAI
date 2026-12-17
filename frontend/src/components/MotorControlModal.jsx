@@ -16,9 +16,9 @@ import {
   History
 } from 'lucide-react';
 import { API_BASE_URL as API } from '../config';
-import { formatPeruDateTime } from '../utils/peruTime';
+import { formatPeruDateTime, parseServerUTC } from '../utils/peruTime';
 import { emitLiveSync } from '../utils/liveSync';
-import { updateVehicleMotorStatusInAllFleetCaches } from '../utils/fleet';
+import { updateVehicleMotorStatusInAllFleetCaches, updateVehicleResguardoInAllFleetCaches } from '../utils/fleet';
 
 export default function MotorControlModal({ vehiculo, onClose, onUpdated }) {
   const [isCurrentlyCut, setIsCurrentlyCut] = useState(Boolean(vehiculo?.motor_cortado));
@@ -30,7 +30,9 @@ export default function MotorControlModal({ vehiculo, onClose, onUpdated }) {
     setMotorCutBy(vehiculo?.motor_cortado_por || null);
   }, [vehiculo?.id, vehiculo?.motor_cortado, vehiculo?.motor_cortado_por]);
 
-  const isVehicleOnline = Boolean(vehiculo?.ultima_lectura?.online);
+  const readingDate = parseServerUTC(vehiculo?.ultima_lectura?.timestamp);
+  const diffMinutes = readingDate ? Math.abs(Date.now() - readingDate.getTime()) / (60 * 1000) : 9999;
+  const isVehicleOnline = Boolean(vehiculo?.ultima_lectura?.online && diffMinutes < 15);
   const isEngineRunning = Boolean(isVehicleOnline && vehiculo?.ultima_lectura?.ignicion);
   const targetAction = initialAction;
   const liveSpeed = isVehicleOnline ? Number(vehiculo?.ultima_lectura?.velocidad || 0) : 0;
@@ -95,8 +97,18 @@ export default function MotorControlModal({ vehiculo, onClose, onUpdated }) {
         motor_cortado: nextCut,
         motor_cortado_por: nextCutBy,
         motor_cortado_at: nextCutAt,
+        ...(data?.resguardo_desactivado ? { modo_resguardo: false } : {}),
       };
       updateVehicleMotorStatusInAllFleetCaches(vehiculo.id, patch);
+      if (data?.resguardo_desactivado) {
+        updateVehicleResguardoInAllFleetCaches(vehiculo.id, { modo_resguardo: false });
+        emitLiveSync({
+          type: 'resguardo_updated',
+          entity: 'vehiculos',
+          vehiculo_id: vehiculo.id,
+          modo_resguardo: false,
+        });
+      }
       emitLiveSync({
         type: 'motor_control_updated',
         entity: 'vehiculos',

@@ -469,9 +469,18 @@ export default function Layout() {
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
     const onSwMessage = (event) => {
+      const isEmergencyTag = (t) =>
+        t.includes('copai-panic') || t.includes('copai-sabotage') || t.includes('copai-crash');
+      const isSoftNoticeTag = (t) =>
+        t.includes('copai-owner-') ||
+        t.includes('copai-motor-') ||
+        t.includes('speed') ||
+        t.includes('copai-test-alert') ||
+        t.includes('copai-ios-verify');
+
       if (event.data?.type === 'COPAI_NOTIFICATION_CLICK') {
         const clickUrl = String(event.data?.url || '');
-        const clickTag = String(event.data?.tag || '');
+        const clickTag = String(event.data?.tag || '').toLowerCase();
         if (clickUrl.includes('resguardo_ign=') || clickTag.includes('copai-resguardo-ign')) {
           try {
             const parsedUrl = new URL(clickUrl, window.location.origin);
@@ -486,25 +495,25 @@ export default function Layout() {
           }
           return;
         }
-        dismissedAlertIdsRef.current.clear();
-        if (clickTag.includes('speed')) {
+        if (isSoftNoticeTag(clickTag)) {
           if (getNotificationPermissionState() === 'granted') {
-            siren.playResguardoNotice();
+            siren.playSoftActivityChime();
           }
           return;
         }
+        dismissedAlertIdsRef.current.clear();
         if (getNotificationPermissionState() === 'granted') {
           if (clickTag.includes('copai-resguardo') || clickTag.includes('copai-jammer') || clickUrl.includes('resguardo_alert')) {
             siren.startResguardoAlert();
-          } else {
+          } else if (isEmergencyTag(clickTag)) {
             siren.start();
           }
         }
         checkPendingAlertsModal(true);
       } else if (event.data?.type === 'COPAI_PUSH_RECEIVED') {
-        const pushTag = String(event.data?.tag || '');
+        const pushTag = String(event.data?.tag || '').toLowerCase();
         const pushUrl = String(event.data?.url || '');
-        if (pushTag === 'copai-test-alert') return;
+        if (pushTag === 'copai-test-alert' || pushTag === 'copai-ios-verify') return;
         if (getNotificationPermissionState() === 'granted') {
           if (pushTag.includes('copai-resguardo-ign') || pushUrl.includes('resguardo_ign=')) {
             siren.playResguardoNotice();
@@ -519,11 +528,13 @@ export default function Layout() {
           } else if (pushTag.includes('copai-resguardo') || pushTag.includes('copai-jammer')) {
             siren.startResguardoAlert();
             checkPendingAlertsModal(false);
-          } else if (pushTag.includes('speed')) {
-            siren.playResguardoNotice();
-          } else {
+          } else if (isEmergencyTag(pushTag)) {
             siren.start();
             checkPendingAlertsModal(false);
+          } else {
+            // Avisos informativos (corte/desbloqueo de motor, escudo de propietario, exceso de velocidad, etc.):
+            // JAMÁS disparar sirena fuerte de SOS/Sabotaje; solo campanilla suave.
+            siren.playSoftActivityChime();
           }
         }
       }
