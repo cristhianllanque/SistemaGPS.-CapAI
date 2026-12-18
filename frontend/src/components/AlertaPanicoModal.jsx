@@ -170,7 +170,7 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
                   : isSpeed
                   ? '¡EXCESO DE VELOCIDAD!'
                   : isJammer
-                  ? '¡POSIBLE JAMMER / SIN SEÑAL!'
+                  ? '¡POSIBLE JAMMER RF!'
                   : isResguardoMove
                   ? '¡MOVIMIENTO EN RESGUARDO!'
                   : isUnauthorizedIgn
@@ -185,7 +185,7 @@ export default function AlertaPanicoModal({ alertData, onClose, onAttended, onTr
                   : isSpeed
                   ? 'Superó el límite de velocidad'
                   : isJammer
-                  ? 'Interferencia o corte súbito de señal GPS'
+                  ? 'Interferencia RF detectada por el GPS (24/7)'
                   : isResguardoMove
                   ? (alertData.message || 'Movimiento o remolque detectado')
                   : isUnauthorizedIgn

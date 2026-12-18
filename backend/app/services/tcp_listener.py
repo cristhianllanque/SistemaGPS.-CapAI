@@ -529,6 +529,8 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
             )
             if active_resguardos:
                 # 4a. Encendido de motor -> SOLO cuando pasa de OFF a ON después de activar el escudo (cero falsos avisos)
+                # Persistimos `encendido_pendiente_at` en BD para que, incluso si el celular estuvo bloqueado o sin WebSocket,
+                # al abrir la App aparezca inmediatamente el aviso "¿Fuiste tú?" hasta que el usuario responda.
                 ign_target_users = []
                 for ur, usr in active_resguardos:
                     if not r.get("ignicion"):
@@ -536,6 +538,23 @@ def save_records_to_db(dispositivo_id: int, imei: str, records: list[dict]):
                         if ur.ignicion_al_activar:
                             ur.ignicion_al_activar = False
                     elif not ur.ignicion_al_activar:
+                        has_pending_unauth = (
+                            db.query(models.AlertaPanico.id)
+                            .filter(
+                                models.AlertaPanico.vehiculo_id == vehiculo_id,
+                                models.AlertaPanico.usuario_objetivo_id == usr.id,
+                                models.AlertaPanico.tipo == "encendido_no_autorizado",
+                                models.AlertaPanico.estado == "pendiente",
+                            )
+                            .first()
+                            is not None
+                        )
+                        if has_pending_unauth:
+                            if ur.encendido_pendiente_at is not None:
+                                ur.encendido_pendiente_at = None
+                            continue
+                        if ur.encendido_pendiente_at is None:
+                            ur.encendido_pendiente_at = now_utc
                         cooldown_key = (usr.id, vehiculo_id)
                         last_ign_notice = RESGUARDO_IGNITION_NOTIFIED_AT.get(cooldown_key)
                         if not last_ign_notice or (now_utc - last_ign_notice).total_seconds() >= 180:

@@ -238,15 +238,43 @@ export default function Layout() {
     return () => window.removeEventListener('copai:toast', onToast);
   }, []);
 
-  // Verificar si hay alertas críticas pendientes (en primer y segundo plano, incluso con celular en el bolsillo o en otra App)
+  // Verificar si hay alertas críticas pendientes y avisos persistidos de encendido en Modo Resguardo ("¿Fuiste tú?")
   const checkPendingAlertsModal = useCallback(async (forceReopen = false) => {
     const activeTok = localStorage.getItem('token');
     if (!activeTok) return;
     try {
-      const { data } = await axios.get(`${API_BASE_URL}/api/alertas/`, {
-        headers: { Authorization: `Bearer ${activeTok}` },
-        timeout: 6000
-      });
+      const [alertsRes, ignRes] = await Promise.allSettled([
+        axios.get(`${API_BASE_URL}/api/alertas/`, {
+          headers: { Authorization: `Bearer ${activeTok}` },
+          timeout: 6000
+        }),
+        axios.get(`${API_BASE_URL}/api/alertas/resguardo-encendidos`, {
+          headers: { Authorization: `Bearer ${activeTok}` },
+          timeout: 5000
+        })
+      ]);
+
+      // 1. Reconciliar avisos persistidos de "🔑 Vehículo encendido · ¿Fuiste tú?" (incluso si el celular estuvo bloqueado)
+      if (ignRes.status === 'fulfilled' && Array.isArray(ignRes.value?.data)) {
+        const pendingIgns = ignRes.value.data;
+        if (pendingIgns.length > 0) {
+          const topIgn = pendingIgns[0];
+          const ignKey = `ign:${topIgn.vehiculo_id}:${topIgn.fecha_hora || ''}`;
+          const isNewIgn = !notifiedAlertKeysRef.current.has(ignKey);
+          notifiedAlertKeysRef.current.add(ignKey);
+          openIgnitionNotice({
+            vehiculo_id: topIgn.vehiculo_id,
+            placa: topIgn.placa,
+            fecha_hora: topIgn.fecha_hora || new Date().toISOString()
+          });
+          if (isNewIgn && getNotificationPermissionState() === 'granted') {
+            siren.playResguardoNotice();
+          }
+        }
+      }
+
+      if (alertsRes.status !== 'fulfilled') return;
+      const data = alertsRes.value?.data;
       const pendingList = Array.isArray(data)
         ? data.filter(
             (a) =>
@@ -364,19 +392,20 @@ export default function Layout() {
 
       const bellEnabled = getNotificationPermissionState() === 'granted';
       if ((isNewDetection || forceReopen) && bellEnabled) {
-        const isResg = critical.tipo === 'movimiento_resguardo' || critical.tipo === 'jammer';
-        if (critical.tipo === 'exceso_velocidad') {
-          siren.playSpeedBeep();
-        } else if (isResg) {
-          siren.startResguardoAlert();
-        } else {
+        const critTipo = critical.tipo || 'panico';
+        if (critTipo === 'panico') {
           siren.start();
+        } else if (critTipo === 'exceso_velocidad') {
+          siren.playSoftActivityChime();
+        } else {
+          // Sabotaje, Choque, Jammer y Movimiento en Resguardo: tono armónico suave (solo SOS usa sirena fuerte)
+          siren.playGentleAlertChime();
         }
-        const isSab = critical.tipo === 'sabotaje';
-        const isCrash = critical.tipo === 'choque';
-        const isSpd = critical.tipo === 'exceso_velocidad';
-        const isJam = critical.tipo === 'jammer';
-        const isMov = critical.tipo === 'movimiento_resguardo';
+        const isSab = critTipo === 'sabotaje';
+        const isCrash = critTipo === 'choque';
+        const isSpd = critTipo === 'exceso_velocidad';
+        const isJam = critTipo === 'jammer';
+        const isMov = critTipo === 'movimiento_resguardo';
         if (
           isNewDetection &&
           (checkIsNativeApp() || (typeof document !== 'undefined' && document.visibilityState !== 'visible'))
@@ -388,7 +417,7 @@ export default function Layout() {
             : isSpd
             ? `🟡 ¡EXCESO DE VELOCIDAD! (${critical.placa || 'UNIDAD'})`
             : isJam
-            ? `🟣 ¡POSIBLE JAMMER / SIN SEÑAL! (${critical.placa || 'UNIDAD'})`
+            ? `🟣 ¡POSIBLE JAMMER DETECTADO! (${critical.placa || 'UNIDAD'})`
             : isMov
             ? `🟣 ¡MOVIMIENTO EN MODO RESGUARDO! (${critical.placa || 'UNIDAD'})`
             : `🔴 ¡BOTÓN DE PÁNICO! (${critical.placa || 'UNIDAD'})`;
@@ -399,7 +428,7 @@ export default function Layout() {
             : isSpd
             ? `Circula a ${critical.velocidad || 0} km/h (Límite: ${critical.limite || 90} km/h).`
             : isJam
-            ? `Pérdida súbita de señal o interferencia RF en Modo Resguardo.`
+            ? `Interferencia RF / posible inhibidor de señal (Jammer) detectado por el GPS.`
             : isMov
             ? `Movimiento o remolque detectado en Modo Resguardo.`
             : `Emergencia SOS activada en unidad ${critical.placa || ''}.`;
@@ -435,12 +464,12 @@ export default function Layout() {
     if (!trackingAlert || activeAlert || trackingMuted) return;
     if (getNotificationPermissionState() !== 'granted') return;
     const reminderId = setInterval(() => {
-      if (trackingAlert?.tipo === 'movimiento_resguardo' || trackingAlert?.tipo === 'jammer') {
-        siren.playResguardoNotice();
+      if (trackingAlert?.tipo === 'panico') {
+        siren.playGentleAlertChime();
       } else {
-        siren.playSpeedBeep();
+        siren.playSoftActivityChime();
       }
-    }, 12000);
+    }, 15000);
     return () => clearInterval(reminderId);
   }, [trackingAlert, activeAlert, trackingMuted]);
 
@@ -469,8 +498,12 @@ export default function Layout() {
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
     const onSwMessage = (event) => {
-      const isEmergencyTag = (t) =>
-        t.includes('copai-panic') || t.includes('copai-sabotage') || t.includes('copai-crash');
+      const isSosTag = (t) => t.includes('copai-panic');
+      const isGentleAlertTag = (t) =>
+        t.includes('copai-sabotage') ||
+        t.includes('copai-crash') ||
+        t.includes('copai-jammer') ||
+        (t.includes('copai-resguardo') && !t.includes('copai-resguardo-ign'));
       const isSoftNoticeTag = (t) =>
         t.includes('copai-owner-') ||
         t.includes('copai-motor-') ||
@@ -503,10 +536,10 @@ export default function Layout() {
         }
         dismissedAlertIdsRef.current.clear();
         if (getNotificationPermissionState() === 'granted') {
-          if (clickTag.includes('copai-resguardo') || clickTag.includes('copai-jammer') || clickUrl.includes('resguardo_alert')) {
-            siren.startResguardoAlert();
-          } else if (isEmergencyTag(clickTag)) {
+          if (isSosTag(clickTag)) {
             siren.start();
+          } else if (isGentleAlertTag(clickTag) || clickUrl.includes('resguardo_alert')) {
+            siren.playGentleAlertChime();
           }
         }
         checkPendingAlertsModal(true);
@@ -525,15 +558,15 @@ export default function Layout() {
                 openIgnitionNotice({ vehiculo_id: vId, placa: pl, fecha_hora: new Date().toISOString() });
               }
             } catch {}
-          } else if (pushTag.includes('copai-resguardo') || pushTag.includes('copai-jammer')) {
-            siren.startResguardoAlert();
-            checkPendingAlertsModal(false);
-          } else if (isEmergencyTag(pushTag)) {
+          } else if (isSosTag(pushTag)) {
             siren.start();
+            checkPendingAlertsModal(false);
+          } else if (isGentleAlertTag(pushTag)) {
+            siren.playGentleAlertChime();
             checkPendingAlertsModal(false);
           } else {
             // Avisos informativos (corte/desbloqueo de motor, escudo de propietario, exceso de velocidad, etc.):
-            // JAMÁS disparar sirena fuerte de SOS/Sabotaje; solo campanilla suave.
+            // JAMÁS disparar sirena fuerte; solo campanilla suave.
             siren.playSoftActivityChime();
           }
         }
@@ -643,7 +676,7 @@ export default function Layout() {
     setPushPermission(nextState);
 
     if (result.ok && nextState === 'granted') {
-      siren.playSpeedBeep();
+      siren.playSoftActivityChime();
       await sendTestPushNotification(token, result.endpoint);
       setPushToast('🔔 ¡Alertas activadas en este dispositivo! Recibirás sonido y vibración.');
       setTimeout(() => setPushToast(''), 3500);
@@ -794,7 +827,7 @@ export default function Layout() {
     } else if (lastJsonMessage.type === 'speed_alert') {
       // Aviso informativo de exceso de velocidad (sin modal bloqueante ni botón "Atender")
       if (bellEnabled) {
-        siren.playResguardoNotice();
+        siren.playSoftActivityChime();
         if (checkIsNativeApp() || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) {
           showSystemNotification(
             `🟡 Exceso de velocidad (${lastJsonMessage.placa || 'UNIDAD'})`,
@@ -822,8 +855,7 @@ export default function Layout() {
     } else if (lastJsonMessage.type === 'sabotage_alert') {
       dismissedAlertIdsRef.current.delete(Number(lastJsonMessage.alerta_id));
       if (bellEnabled) {
-        siren.start();
-        try { if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate([600, 140, 600, 140, 850]); } catch {}
+        siren.playGentleAlertChime();
         if (checkIsNativeApp() || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) {
           showSystemNotification(
             `🛡️ ¡SABOTAJE DE BATERÍA! (${lastJsonMessage.placa || 'UNIDAD'})`,
@@ -849,8 +881,7 @@ export default function Layout() {
     } else if (lastJsonMessage.type === 'crash_alert') {
       dismissedAlertIdsRef.current.delete(Number(lastJsonMessage.alerta_id));
       if (bellEnabled) {
-        siren.start();
-        try { if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate([700, 140, 700, 140, 900]); } catch {}
+        siren.playGentleAlertChime();
         if (checkIsNativeApp() || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) {
           showSystemNotification(
             `💥 ¡POSIBLE CHOQUE / CAÍDA! (${lastJsonMessage.placa || 'UNIDAD'})`,
@@ -931,14 +962,14 @@ export default function Layout() {
       }
       const isJam = lastJsonMessage.tipo === 'jammer';
       if (bellEnabled) {
-        siren.startResguardoAlert();
+        siren.playGentleAlertChime();
         if (checkIsNativeApp() || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) {
           showSystemNotification(
             isJam
-              ? `🟣 ¡POSIBLE JAMMER / SIN SEÑAL! (${lastJsonMessage.placa || 'UNIDAD'})`
+              ? `🟣 ¡POSIBLE JAMMER DETECTADO! (${lastJsonMessage.placa || 'UNIDAD'})`
               : `🟣 ¡MOVIMIENTO EN MODO RESGUARDO! (${lastJsonMessage.placa || 'UNIDAD'})`,
             lastJsonMessage.message || 'Evento crítico detectado en Modo Resguardo.',
-            `copai-resguardo-${lastJsonMessage.vehiculo_id}`
+            isJam ? `copai-jammer-${lastJsonMessage.vehiculo_id}` : `copai-resguardo-${lastJsonMessage.vehiculo_id}`
           );
         }
       }
@@ -1033,7 +1064,7 @@ export default function Layout() {
     // Al ir al mapa, pasar de sirena continua a un aviso suave inicial (y dejar control de sonido en la barra)
     siren.stop();
     if (getNotificationPermissionState() === 'granted') {
-      siren.playSpeedBeep();
+      siren.playSoftActivityChime();
     }
     setActiveAlert(null);
   };
@@ -1041,12 +1072,12 @@ export default function Layout() {
   const handleToggleTrackingSound = () => {
     if (trackingMuted) {
       setTrackingMuted(false);
-      if (trackingAlert?.tipo === 'exceso_velocidad') {
-        siren.playSpeedBeep();
-      } else if (trackingAlert?.tipo === 'movimiento_resguardo' || trackingAlert?.tipo === 'jammer') {
-        siren.startResguardoAlert();
-      } else {
+      if (trackingAlert?.tipo === 'panico') {
         siren.start();
+      } else if (trackingAlert?.tipo === 'exceso_velocidad') {
+        siren.playSoftActivityChime();
+      } else {
+        siren.playGentleAlertChime();
       }
     } else {
       setTrackingMuted(true);

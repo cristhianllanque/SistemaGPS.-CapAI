@@ -1552,3 +1552,61 @@ class TestFleetLifecycle(unittest.TestCase):
         t_end = (tow_base + timedelta(minutes=5)).isoformat() + "Z"
         hist_tow = vehiculos.get_historial(self.second.id, t_start, t_end, self.db, self.admin)
         self.assertGreater(hist_tow["estadisticas"]["distancia_km"], 0.25)
+
+    def test_resguardo_persists_across_days_and_persists_ignition_notice_until_answered(self):
+        from app.api import alertas as alertas_api
+
+        self.link(self.first)
+        user_a = models.Usuario(nombre="Sonia Test", email="sonia_resg@test.pe", password_hash="x", rol="admin", empresa_id=self.origin.id)
+        user_b = models.Usuario(nombre="Otro User", email="otro_resg@test.pe", password_hash="x", rol="operador", empresa_id=self.origin.id)
+        self.db.add_all([user_a, user_b])
+        self.db.commit()
+
+        # Vehículo estacionado con motor apagado -> user_a activa Modo Resguardo
+        t0 = datetime.utcnow() - timedelta(days=3)
+        self.first.gps_asignado_at = t0 - timedelta(minutes=5)
+        self.db.commit()
+        parked = self.record(t0, satellites=10, latitude=-15.4661, longitude=-70.1500)
+        parked["ignicion"] = False
+        tcp_listener.save_records_to_db(self.device_id, self.imei, [parked])
+
+        vehiculos.toggle_modo_resguardo(
+            self.first.id,
+            schemas.VehiculoResguardoToggle(activo=True, radio_m=20),
+            self.db,
+            user_a,
+        )
+        # Simular que pasaron 3 días completos con el GPS desconectado de la batería
+        ur_row = self.db.query(models.UsuarioResguardo).filter_by(usuario_id=user_a.id, vehiculo_id=self.first.id).one()
+        ur_row.activado_at = t0
+        self.db.commit()
+        self.assertTrue(ur_row.activo)
+        self.assertEqual(alertas_api.get_resguardo_encendidos_pendientes(self.db, user_a), [])
+
+        # 3 días después, se vuelve a enchufar el GPS con ignición ON (bajo techo, 0 satélites)
+        now_live = datetime.utcnow()
+        reconnected = self.record(now_live, satellites=0, latitude=0, longitude=0)
+        reconnected["ignicion"] = True
+        reconnected["bateria_ext"] = 12.2
+        res_on = tcp_listener.save_records_to_db(self.device_id, self.imei, [reconnected])
+        self.assertIsNotNone(res_on["resguardo_ignition_notice"])
+        self.assertEqual(res_on["resguardo_ignition_notice"]["target_user_ids"], [user_a.id])
+
+        # El escudo sigue activo Y el aviso "¿Fuiste tú?" quedó persistido en BD SOLO para user_a
+        pending_a = alertas_api.get_resguardo_encendidos_pendientes(self.db, user_a)
+        pending_b = alertas_api.get_resguardo_encendidos_pendientes(self.db, user_b)
+        self.assertEqual(len(pending_a), 1)
+        self.assertEqual(pending_a[0]["vehiculo_id"], self.first.id)
+        self.assertEqual(pending_b, [])
+
+        # Cuando user_a pulsa "Sí, fui yo" (desactivar escudo), se limpia encendido_pendiente_at
+        vehiculos.toggle_modo_resguardo(
+            self.first.id,
+            schemas.VehiculoResguardoToggle(activo=False),
+            self.db,
+            user_a,
+        )
+        self.assertEqual(alertas_api.get_resguardo_encendidos_pendientes(self.db, user_a), [])
+        self.db.refresh(ur_row)
+        self.assertFalse(ur_row.activo)
+        self.assertIsNone(ur_row.encendido_pendiente_at)

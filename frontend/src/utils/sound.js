@@ -77,7 +77,10 @@ class EmergencySiren {
     this.resguardoAudioEl = null;
     this.resguardoNoticeAudioEl = null;
     this.softActivityAudioEl = null;
+    this.gentleAlertAudioEl = null;
     this.lastSoftChimeAt = 0;
+    this.lastGentleChimeAt = 0;
+    this.lastResguardoNoticeAt = 0;
     this.keepAliveAudioEl = null;
     this.audioElementsInitialized = false;
 
@@ -201,6 +204,29 @@ class EmergencySiren {
         this.softActivityAudioEl = new Audio(softUri);
         this.softActivityAudioEl.loop = false;
         this.softActivityAudioEl.volume = 0.36;
+      }
+
+      // 7. Tono armónico suave y distinguible (NO bullicioso) para Sabotaje, Choque, Jammer y Movimiento en Resguardo
+      // Acorde cálido D5 -> F#5 -> A5 repetido 2 veces suaves sin ondas estridentes ni bucle infinito (solo SOS usa sirena fuerte)
+      let gPhase = 0;
+      const gentleUri = createPcmWavDataUri(sampleRate, 1.15, (t) => {
+        const notes = [
+          { start: 0.0, dur: 0.24, freq: 587.33 },  // D5
+          { start: 0.22, dur: 0.28, freq: 739.99 }, // F#5
+          { start: 0.56, dur: 0.22, freq: 587.33 }, // D5
+          { start: 0.76, dur: 0.36, freq: 880.0 },  // A5
+        ];
+        const active = notes.find((n) => t >= n.start && t < n.start + n.dur);
+        if (!active) return 0;
+        const lt = t - active.start;
+        const env = Math.min(1, lt / 0.025) * Math.sin(Math.PI * Math.min(1, lt / active.dur)) * Math.exp(-lt * 2.4);
+        gPhase += (2 * Math.PI * active.freq) / sampleRate;
+        return (Math.sin(gPhase) + Math.sin(gPhase * 2) * 0.08) * env * 0.42;
+      });
+      if (gentleUri) {
+        this.gentleAlertAudioEl = new Audio(gentleUri);
+        this.gentleAlertAudioEl.loop = false;
+        this.gentleAlertAudioEl.volume = 0.48;
       }
     } catch {}
   }
@@ -413,6 +439,10 @@ class EmergencySiren {
         this.softActivityAudioEl.pause();
         this.softActivityAudioEl.currentTime = 0;
       }
+      if (this.gentleAlertAudioEl) {
+        this.gentleAlertAudioEl.pause();
+        this.gentleAlertAudioEl.currentTime = 0;
+      }
       if (this.intervalId) {
         clearInterval(this.intervalId);
         this.intervalId = null;
@@ -435,94 +465,109 @@ class EmergencySiren {
     }
   }
 
-  // Alarma triple + vibración en segundo plano para Exceso de Velocidad
+  // Aviso suave para Exceso de Velocidad o confirmación de campana (nunca ruido estridente)
   playSpeedBeep() {
-    this._ensureHtmlAudioElements();
-
-    try {
-      if (typeof navigator !== 'undefined' && navigator.vibrate) {
-        navigator.vibrate([450, 120, 450, 120, 650]);
-      }
-    } catch {}
-
-    try {
-      if (this.speedAudioEl) {
-        this.speedAudioEl.volume = 1.0;
-        this.speedAudioEl.currentTime = 0;
-        this.speedAudioEl.play().catch(() => {});
-      }
-    } catch {}
-
-    // Si no está sonando la sirena continua de pánico/sabotaje, usar los osciladores pre-iniciados
-    // para que el exceso de velocidad suene fuerte también con pantalla bloqueada o en otra App
-    if (!this.isPlaying) {
-      try {
-        const ctx = this._ensurePersistentAudioGraph();
-        if (ctx && this.alarmGain && this.alarmOsc1 && this.alarmOsc2) {
-          this._clearSpeedTimeouts();
-          const pulse = (freq, delayMs, durationMs) => {
-            const t1 = setTimeout(() => {
-              if (this.isPlaying || !this.audioCtx || !this.alarmGain) return;
-              const now = this.audioCtx.currentTime;
-              this.alarmOsc1.frequency.setValueAtTime(freq, now);
-              this.alarmOsc2.frequency.setValueAtTime(freq + 15, now);
-              this.alarmGain.gain.setValueAtTime(0.75, now);
-            }, delayMs);
-            const t2 = setTimeout(() => {
-              if (this.isPlaying || !this.audioCtx || !this.alarmGain) return;
-              this.alarmGain.gain.setValueAtTime(0.0, this.audioCtx.currentTime);
-            }, delayMs + durationMs);
-            this.speedTimeoutIds.push(t1, t2);
-          };
-
-          pulse(960, 0, 220);
-          pulse(960, 300, 220);
-          pulse(1280, 600, 380);
-        }
-      } catch {}
-    }
+    this.playSoftActivityChime();
   }
 
-  // Campanilla suave de 3 notas para avisos informativos de Modo Resguardo (ej. "Vehículo encendido · ¿Fuiste tú?")
+  // Campanilla suave de 3 notas para avisos de Modo Resguardo ("🔑 Vehículo encendido · ¿Fuiste tú?")
   playResguardoNotice() {
+    const nowMs = Date.now();
+    if (nowMs - this.lastResguardoNoticeAt < 2500) return;
+    this.lastResguardoNoticeAt = nowMs;
+
     this._ensureHtmlAudioElements();
 
     try {
       if (typeof navigator !== 'undefined' && navigator.vibrate) {
-        navigator.vibrate([120, 70, 150]);
+        navigator.vibrate([110, 60, 130]);
+      }
+    } catch {}
+
+    if (this.isPlaying) return;
+
+    try {
+      const ctx = this._getOrCreateContext();
+      if (ctx && ctx.state === 'running') {
+        const now = ctx.currentTime;
+        [523.25, 659.25, 783.99].forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now + idx * 0.16);
+          gain.gain.setValueAtTime(0.001, now + idx * 0.16);
+          gain.gain.linearRampToValueAtTime(0.14, now + idx * 0.16 + 0.03);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.16 + 0.32);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + idx * 0.16);
+          osc.stop(now + idx * 0.16 + 0.35);
+        });
+        return;
       }
     } catch {}
 
     try {
       if (this.resguardoNoticeAudioEl) {
-        this.resguardoNoticeAudioEl.volume = 0.6;
+        this.resguardoNoticeAudioEl.volume = 0.45;
         this.resguardoNoticeAudioEl.currentTime = 0;
         this.resguardoNoticeAudioEl.play().catch(() => {});
       }
     } catch {}
+  }
 
-    if (!this.isPlaying) {
-      try {
-        const ctx = this._getOrCreateContext();
-        if (ctx) {
-          if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-          const now = ctx.currentTime;
-          [523.25, 659.25, 783.99].forEach((freq, idx) => {
-            const osc = ctx.createOscillator();
-            const gain = ctx.createGain();
-            osc.type = 'sine';
-            osc.frequency.setValueAtTime(freq, now + idx * 0.16);
-            gain.gain.setValueAtTime(0.001, now + idx * 0.16);
-            gain.gain.linearRampToValueAtTime(0.18, now + idx * 0.16 + 0.03);
-            gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.16 + 0.32);
-            osc.connect(gain);
-            gain.connect(ctx.destination);
-            osc.start(now + idx * 0.16);
-            osc.stop(now + idx * 0.16 + 0.35);
-          });
-        }
-      } catch {}
-    }
+  // Tono armónico suave (NO bullicioso, sin bucle infinito) para Sabotaje, Choque, Jammer y Movimiento en Resguardo.
+  // La sirena fuerte continua (start()) queda reservada EXCLUSIVAMENTE para el Botón de Pánico SOS.
+  playGentleAlertChime() {
+    const nowMs = Date.now();
+    if (nowMs - this.lastGentleChimeAt < 2500) return;
+    this.lastGentleChimeAt = nowMs;
+
+    this._ensureHtmlAudioElements();
+
+    try {
+      if (typeof navigator !== 'undefined' && navigator.vibrate) {
+        navigator.vibrate([180, 90, 180]);
+      }
+    } catch {}
+
+    // Si la sirena SOS ya está sonando activamente, no interrumpirla
+    if (this.isPlaying) return;
+
+    try {
+      const ctx = this._getOrCreateContext();
+      if (ctx && ctx.state === 'running') {
+        const now = ctx.currentTime;
+        const notes = [
+          { freq: 587.33, start: 0.0, dur: 0.24, peak: 0.13 },  // D5
+          { freq: 739.99, start: 0.22, dur: 0.28, peak: 0.14 }, // F#5
+          { freq: 587.33, start: 0.56, dur: 0.22, peak: 0.12 }, // D5
+          { freq: 880.0, start: 0.76, dur: 0.36, peak: 0.14 },  // A5
+        ];
+        notes.forEach(({ freq, start, dur, peak }) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now + start);
+          gain.gain.setValueAtTime(0.0001, now + start);
+          gain.gain.linearRampToValueAtTime(peak, now + start + 0.025);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + start + dur);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + start);
+          osc.stop(now + start + dur + 0.03);
+        });
+        return;
+      }
+    } catch {}
+
+    try {
+      if (this.gentleAlertAudioEl) {
+        this.gentleAlertAudioEl.volume = 0.48;
+        this.gentleAlertAudioEl.currentTime = 0;
+        this.gentleAlertAudioEl.play().catch(() => {});
+      }
+    } catch {}
   }
 
   // Campanilla suave y dulce (2 notas cristalinas tipo notificación ligera, jamás sirena, con anti-duplicado de 2.5s)
@@ -576,36 +621,9 @@ class EmergencySiren {
     } catch {}
   }
 
-  // Alarma continua distintiva y más suave para eventos críticos de Modo Resguardo (Movimiento / Perímetro / Jammer)
+  // Alias compatible: ahora usa el tono armónico suave (sin bucle bullicioso)
   startResguardoAlert() {
-    this.stop();
-    this.isPlaying = true;
-    this._ensureHtmlAudioElements();
-
-    try {
-      if (this.resguardoAudioEl) {
-        this.resguardoAudioEl.volume = 0.65;
-        this.resguardoAudioEl.currentTime = 0;
-        this.resguardoAudioEl.play().catch(() => {});
-      }
-    } catch {}
-
-    try {
-      if (typeof navigator !== 'undefined' && navigator.vibrate) {
-        navigator.vibrate([260, 140, 260]);
-      }
-      this.vibrateIntervalId = setInterval(() => {
-        if (!this.isPlaying) return;
-        try {
-          if (typeof navigator !== 'undefined' && navigator.vibrate) {
-            navigator.vibrate([240, 160, 240]);
-          }
-          if (this.resguardoAudioEl && this.resguardoAudioEl.paused) {
-            this.resguardoAudioEl.play().catch(() => {});
-          }
-        } catch {}
-      }, 1500);
-    } catch {}
+    this.playGentleAlertChime();
   }
 }
 

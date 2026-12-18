@@ -763,10 +763,13 @@ def toggle_modo_resguardo(
         entry.radio_m = payload.radio_m or 20
         entry.ignicion_al_activar = current_ign
         entry.activado_at = now_utc
+        entry.encendido_pendiente_at = None
     else:
         if entry:
+            db.refresh(entry)
             entry.activo = False
             entry.activado_at = None
+            entry.encendido_pendiente_at = None
 
     db.commit()
     if entry:
@@ -906,6 +909,13 @@ def confirmar_encendido_no_autorizado(
             observaciones_atencion="Encendido no autorizado confirmado por el usuario (No fui yo) en Modo Resguardo.",
         )
         db.add(alerta)
+    ur_entry = db.query(models.UsuarioResguardo).filter(
+        models.UsuarioResguardo.usuario_id == current_user.id,
+        models.UsuarioResguardo.vehiculo_id == vehiculo.id,
+    ).first()
+    if ur_entry:
+        db.refresh(ur_entry)
+        ur_entry.encendido_pendiente_at = None
     db.commit()
     db.refresh(alerta)
 
@@ -1041,6 +1051,7 @@ def controlar_motor_remoto(
         if my_resg:
             my_resg.activo = False
             my_resg.activado_at = None
+            my_resg.encendido_pendiente_at = None
             auto_disarmed_shield = True
 
     db.commit()

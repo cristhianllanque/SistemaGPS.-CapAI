@@ -393,10 +393,15 @@ export default function MonitoringPage() {
         setEmergencyVehicleId(emergency.vehiculo_id);
         if (focusEmergency) setSelectedVehicleId(emergency.vehiculo_id);
         if (getNotificationPermissionState() === 'granted') {
-          if (emergency.tipo === 'panico' || emergency.tipo === 'sabotaje' || emergency.tipo === 'choque') {
+          if (emergency.tipo === 'panico') {
             siren.start();
-          } else if (emergency.tipo === 'movimiento_resguardo' || emergency.tipo === 'jammer') {
-            siren.startResguardoAlert();
+          } else if (
+            emergency.tipo === 'sabotaje' ||
+            emergency.tipo === 'choque' ||
+            emergency.tipo === 'movimiento_resguardo' ||
+            emergency.tipo === 'jammer'
+          ) {
+            siren.playGentleAlertChime();
           }
         }
       } else {
@@ -646,7 +651,7 @@ export default function MonitoringPage() {
           return [{ ...lastJsonMessage, tipo: 'panico' }, ...prev];
         });
       } else if (lastJsonMessage.type === 'sabotage_alert') {
-        if (mapBellEnabled) siren.start();
+        if (mapBellEnabled) siren.playGentleAlertChime();
         setEmergencyVehicleId(lastJsonMessage.vehiculo_id);
         setSelectedVehicleId(lastJsonMessage.vehiculo_id);
         setVehiculos((prev) =>
@@ -674,7 +679,7 @@ export default function MonitoringPage() {
           }, ...prev];
         });
       } else if (lastJsonMessage.type === 'crash_alert') {
-        if (mapBellEnabled) siren.start();
+        if (mapBellEnabled) siren.playGentleAlertChime();
         setEmergencyVehicleId(lastJsonMessage.vehiculo_id);
         setSelectedVehicleId(lastJsonMessage.vehiculo_id);
         setAlertas(prev => {

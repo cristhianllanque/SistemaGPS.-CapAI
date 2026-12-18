@@ -67,6 +67,10 @@ def ensure_subscription_columns():
                 acols = {c["name"] for c in inspector.get_columns("alertas_panico")}
                 if "usuario_objetivo_id" not in acols:
                     conn.execute(text("ALTER TABLE alertas_panico ADD COLUMN usuario_objetivo_id INT NULL"))
+            if "usuario_resguardos" in tables:
+                urcols = {c["name"] for c in inspector.get_columns("usuario_resguardos")}
+                if "encendido_pendiente_at" not in urcols:
+                    conn.execute(text("ALTER TABLE usuario_resguardos ADD COLUMN encendido_pendiente_at DATETIME NULL"))
             if engine.dialect.name in {"mysql", "mariadb"}:
                 if "lecturas_gps" in tables:
                     lcols = {c["name"]: str(c["type"]).lower() for c in inspector.get_columns("lecturas_gps")}
@@ -268,15 +272,15 @@ async def lifespan(app: FastAPI):
     get_or_create_vapid_keys()
     init_firebase_admin()
     # Start the Teltonika TCP Server in the background
+    # Nota: Anti-Jammer opera exclusivamente por detección RF real de hardware Teltonika (AVL ID 249, 24/7),
+    # sin watchdog de 6 min sin señal que generaba falsas alarmas al desconectar, dormir (Deep Sleep) o estacionar en sótano.
     tcp_task = asyncio.create_task(start_tcp_server(host='0.0.0.0', port=5000))
     cleanup_task = asyncio.create_task(maintenance_cleanup_loop())
-    watchdog_task = asyncio.create_task(resguardo_watchdog_loop())
     yield
     # Cancel tasks on shutdown
     tcp_task.cancel()
     cleanup_task.cancel()
-    watchdog_task.cancel()
-    for bg_task in (tcp_task, cleanup_task, watchdog_task):
+    for bg_task in (tcp_task, cleanup_task):
         try:
             await bg_task
         except asyncio.CancelledError:

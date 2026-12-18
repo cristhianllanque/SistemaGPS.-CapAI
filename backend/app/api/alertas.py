@@ -107,6 +107,53 @@ def get_alertas_pendientes(
     return result
 
 
+@router.get("/resguardo-encendidos")
+def get_resguardo_encendidos_pendientes(
+    db: Session = Depends(get_db),
+    current_user: models.Usuario = Depends(get_current_user),
+):
+    """
+    Retorna los avisos pendientes de encendido en Modo Resguardo ('¿Fuiste tú?')
+    EXCLUSIVAMENTE para el usuario autenticado actual. Garantiza que, incluso si el celular
+    estuvo bloqueado o sin WebSocket al encenderse el vehículo, al abrir la app aparezca el aviso.
+    """
+    rows = (
+        db.query(models.UsuarioResguardo, models.Vehiculo)
+        .join(models.Vehiculo, models.UsuarioResguardo.vehiculo_id == models.Vehiculo.id)
+        .filter(
+            models.UsuarioResguardo.usuario_id == current_user.id,
+            models.UsuarioResguardo.activo == True,
+            models.UsuarioResguardo.encendido_pendiente_at.isnot(None),
+            models.Vehiculo.activo == True,
+        )
+        .order_by(models.UsuarioResguardo.encendido_pendiente_at.desc())
+        .all()
+    )
+    items = []
+    for ur, veh in rows:
+        has_pending_unauth = (
+            db.query(models.AlertaPanico.id)
+            .filter(
+                models.AlertaPanico.vehiculo_id == veh.id,
+                models.AlertaPanico.usuario_objetivo_id == current_user.id,
+                models.AlertaPanico.tipo == "encendido_no_autorizado",
+                models.AlertaPanico.estado == "pendiente",
+            )
+            .first()
+            is not None
+        )
+        if has_pending_unauth:
+            continue
+        items.append(
+            {
+                "vehiculo_id": veh.id,
+                "placa": veh.placa,
+                "fecha_hora": (ur.encendido_pendiente_at.isoformat() + "Z") if ur.encendido_pendiente_at else None,
+            }
+        )
+    return items
+
+
 @router.get("/historial", response_model=List[schemas.AlertaPanicoOut])
 def get_alertas_historial(
     empresa_id: Optional[int] = None,

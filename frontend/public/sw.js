@@ -3,7 +3,7 @@
 // Gestión de Cache Inteligente, Soporte Standalone y Notificaciones Push
 // ==============================================================================
 
-const CACHE_NAME = 'copai-pwa-v5';
+const CACHE_NAME = 'copai-pwa-v6';
 
 // 1. Instalación del Service Worker
 self.addEventListener('install', (event) => {
@@ -40,6 +40,7 @@ self.addEventListener('push', (event) => {
   }
 
   const tagLower = String(data.tag || '').toLowerCase();
+  const isSosEmergency = tagLower.includes('copai-panic');
   const isSoftNotice =
     tagLower.includes('copai-owner-') ||
     tagLower.includes('copai-motor-') ||
@@ -67,14 +68,23 @@ self.addEventListener('push', (event) => {
     if (typeof Notification !== 'undefined' && Notification.prototype) {
       if ('renotify' in Notification.prototype) richOptions.renotify = true;
       if ('requireInteraction' in Notification.prototype) {
-        richOptions.requireInteraction = isSoftNotice ? false : (data.requireInteraction !== false);
+        richOptions.requireInteraction = isSosEmergency;
       }
       if ('vibrate' in Notification.prototype) {
-        richOptions.vibrate = data.vibrate || (isSoftNotice ? [100, 50, 100] : [600, 150, 600, 150, 800, 150, 1000]);
+        richOptions.vibrate =
+          data.vibrate ||
+          (isSosEmergency
+            ? [600, 150, 600, 150, 800, 150, 1000]
+            : isSoftNotice
+              ? [100, 50, 100]
+              : [180, 90, 180]);
       }
       if ('actions' in Notification.prototype) {
         richOptions.actions = [
-          { action: 'open', title: isSoftNotice ? '📍 Ver en Mapa' : '🚨 Abrir y Atender Ahora' }
+          {
+            action: 'open',
+            title: isSosEmergency ? '🚨 Abrir y Atender SOS' : isSoftNotice ? '📍 Ver en Mapa' : '📍 Ver Alerta'
+          }
         ];
       }
     }

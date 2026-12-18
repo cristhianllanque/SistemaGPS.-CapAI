@@ -227,6 +227,7 @@ class UsuarioResguardo(Base):
     radio_m = Column(Integer, default=20)
     ignicion_al_activar = Column(Boolean, default=False)
     activado_at = Column(DateTime, default=datetime.utcnow)
+    encendido_pendiente_at = Column(DateTime, nullable=True)
 
     __table_args__ = (
         Index("ix_usuario_resguardo_user_veh", "usuario_id", "vehiculo_id", unique=True),

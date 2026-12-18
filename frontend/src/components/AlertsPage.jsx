@@ -248,7 +248,7 @@ export default function AlertsPage() {
     }
     if (alerta.tipo === 'jammer') {
       return {
-        title: 'Posible Jammer / Sin señal',
+        title: 'Posible Jammer RF',
         subtitle: 'Interferencia detectada en Resguardo',
         Icon: Radio,
         isSos: false,

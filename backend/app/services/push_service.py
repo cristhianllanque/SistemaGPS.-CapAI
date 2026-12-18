@@ -266,6 +266,7 @@ def _send_fcm_push(fcm_token: str, title: str, body: str, url: str, tag: str) ->
     fcm_url = f"https://fcm.googleapis.com/v1/projects/{project_id}/messages:send"
     notif_color = "#DC2626"
     tag_l = (tag or "").lower()
+    is_sos_emergency = "copai-panic" in tag_l or tag_l == "panic"
     is_soft_notice = any(
         k in tag_l
         for k in ("owner-", "motor-", "speed", "velocidad", "test", "resguardo-ign", "ios-verify")
@@ -285,13 +286,13 @@ def _send_fcm_push(fcm_token: str, title: str, body: str, url: str, tag: str) ->
         "channel_id": "copai_emergency_alerts",
         "color": notif_color,
         "sound": "default",
-        "notification_priority": "PRIORITY_DEFAULT" if is_soft_notice else "PRIORITY_MAX",
+        "notification_priority": "PRIORITY_MAX" if is_sos_emergency else ("PRIORITY_DEFAULT" if is_soft_notice else "PRIORITY_HIGH"),
         "visibility": "PUBLIC",
         "default_vibrate_timings": False,
         "vibrate_timings": (
-            ["0.12s", "0.06s", "0.12s"]
-            if is_soft_notice
-            else ["0.6s", "0.15s", "0.6s", "0.15s", "0.8s", "0.15s", "1.0s"]
+            ["0.6s", "0.15s", "0.6s", "0.15s", "0.8s", "0.15s", "1.0s"]
+            if is_sos_emergency
+            else (["0.12s", "0.06s", "0.12s"] if is_soft_notice else ["0.18s", "0.08s", "0.18s"])
         ),
         "tag": tag,
     }
@@ -364,6 +365,7 @@ def send_web_push_sync(
     priv_key = keys.get("private_key")
 
     tag_l = (tag or "").lower()
+    is_sos_emergency = "copai-panic" in tag_l or tag_l == "panic"
     is_soft_notice = any(
         k in tag_l
         for k in ("owner-", "motor-", "speed", "velocidad", "test", "resguardo-ign", "ios-verify")
@@ -377,8 +379,12 @@ def send_web_push_sync(
             "badge": "/copai-symbol.png",
             "url": url,
             "tag": tag,
-            "vibrate": [100, 50, 100] if is_soft_notice else [600, 150, 600, 150, 800, 150, 1000],
-            "requireInteraction": not is_soft_notice,
+            "vibrate": (
+                [600, 150, 600, 150, 800, 150, 1000]
+                if is_sos_emergency
+                else ([100, 50, 100] if is_soft_notice else [180, 90, 180])
+            ),
+            "requireInteraction": is_sos_emergency,
             "renotify": True,
         }
     )
@@ -413,6 +419,7 @@ def send_web_push_sync(
 
         stale_ids = []
         dirty_subs = False
+        failed_count = 0
         for sub, user in rows:
             # Si el usuario fue eliminado o desactivado, revocar la suscripción push
             if user is None or not user.activo:
@@ -538,7 +545,10 @@ def send_web_push_sync(
                 except Exception:
                     pass
                 ep_host = "apple" if "apple.com" in (sub.endpoint or "") else "web"
-                logger.warning(f"[PUSH] Error {ep_host} uid={user.id} sub={sub.id} HTTP {status_code}: {resp_body or ex}")
+                failed_count += 1
+                msg_err = f"[PUSH] Error {ep_host} uid={user.id} sub={sub.id} tag={tag} HTTP {status_code}: {resp_body or ex}"
+                logger.warning(msg_err)
+                print(msg_err, flush=True)
                 if status_code in (404, 410):
                     stale_ids.append(sub.id)
                 elif status_code in (400, 401, 403) and (
@@ -549,7 +559,10 @@ def send_web_push_sync(
                 ):
                     stale_ids.append(sub.id)
             except Exception as ex:
-                logger.warning(f"[PUSH] Error inesperado enviando push uid={user.id} sub={sub.id}: {ex}")
+                failed_count += 1
+                msg_err = f"[PUSH] Error inesperado enviando push uid={user.id} sub={sub.id} tag={tag}: {ex}"
+                logger.warning(msg_err)
+                print(msg_err, flush=True)
 
         if stale_ids:
             db.query(models.PushSubscription).filter(
@@ -559,6 +572,12 @@ def send_web_push_sync(
 
         if dirty_subs:
             db.commit()
+
+    if sent_count > 0 or failed_count > 0 or stale_ids:
+        print(
+            f"[PUSH] tag={tag} target_uid={target_user_id} emp={empresa_id} sent={sent_count} fail={failed_count} stale={len(stale_ids)}",
+            flush=True,
+        )
 
     return sent_count
 
